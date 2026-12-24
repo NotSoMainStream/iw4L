@@ -99,6 +99,20 @@ impl TracerCatalog {
         self.published.capture_zone = saved;
     }
 
+    pub fn retain_named(&mut self, names: &std::collections::BTreeSet<String>) {
+        let mut kept = Self::default();
+        for (index, def) in std::mem::take(&mut self.published.defs)
+            .into_iter()
+            .enumerate()
+        {
+            if names.contains(&def.name) {
+                kept.published.capture_zone = self.published.zone_of(index);
+                kept.published.insert_owned(def);
+            }
+        }
+        *self = kept;
+    }
+
     pub fn note_loaded(&mut self, slot: Ptr, insert_slot: Option<Ptr>) {
         let Some(index) = self.last_captured.take() else {
             return;

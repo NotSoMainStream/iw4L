@@ -275,6 +275,20 @@ pub struct OwnedFxElemDef {
 }
 
 impl OwnedFxElemDef {
+    pub fn child_names(&self) -> impl Iterator<Item = &str> {
+        [
+            &self.effect_on_impact_hint,
+            &self.effect_on_death_hint,
+            &self.effect_emitted_hint,
+        ]
+        .into_iter()
+        .chain(self.visuals.iter().filter_map(|visual| match visual {
+            OwnedFxVisual::Runner { hint, .. } => Some(hint),
+            _ => None,
+        }))
+        .filter_map(|hint| hint.as_deref())
+    }
+
     pub fn runner_child_edge(&self, random_seed: u64) -> Option<FxChildEdge> {
         if self.view.elem_type != elem_type::RUNNER {
             return None;
@@ -505,6 +519,41 @@ impl FxCatalog {
             self.insert_owned(effect);
             self.capture_zone = saved;
         }
+    }
+
+    pub fn retain_reachable<'a>(&mut self, roots: impl IntoIterator<Item = FxName<'a>>) {
+        let mut pending: Vec<usize> = roots
+            .into_iter()
+            .filter_map(|root| self.index_in(root.namespace, root.name))
+            .collect();
+        let mut keep = HashSet::new();
+        while let Some(index) = pending.pop() {
+            if !keep.insert(index) {
+                continue;
+            }
+            let effect = &self.defs[index];
+            pending.extend(
+                effect
+                    .elems
+                    .iter()
+                    .flat_map(OwnedFxElemDef::child_names)
+                    .filter_map(|name| {
+                        self.index_in(effect.namespace, name)
+                            .or_else(|| self.index_in(effect.namespace, material_bind_name(name)))
+                    }),
+            );
+        }
+        let defs = std::mem::take(&mut self.defs);
+        let zones = std::mem::take(&mut self.zones);
+        self.by_key.clear();
+        let saved = self.capture_zone;
+        for (index, (effect, zone)) in defs.into_iter().zip(zones).enumerate() {
+            if keep.contains(&index) {
+                self.capture_zone = zone;
+                self.insert_owned(effect);
+            }
+        }
+        self.capture_zone = saved;
     }
 
     pub fn capture(

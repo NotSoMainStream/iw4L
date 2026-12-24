@@ -54,6 +54,7 @@ const GUN_MOUNTS: [(&str, &str); 2] = [
 ];
 const GUN_SPIN_UP: &str = "littlebird_gatling_spinup";
 const GUN_SPIN_DOWN: &str = "littlebird_gatling_cooldown";
+const GUN_FIRE_LOOP: &str = "littlebird_gatling_fire";
 const ROCKET_WEAPON: &str = "littlebird_ffar";
 const ROCKET_TAGS: [&str; 2] = ["tag_missile_left", "tag_missile_right"];
 
@@ -95,6 +96,7 @@ impl Airframe {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pilot {
     vehicle: u64,
+    boarded_from: Vec3,
     weapons_disabled: bool,
     usability_disabled: bool,
     viewmodel_hidden: bool,
@@ -252,8 +254,8 @@ pub(crate) fn toggle(world: &mut World, client: u32, requested: &str) -> bool {
         .get(&client)
         .and_then(|slot| slot.piloting)
     {
-        let ground = exit_spot(world, pilot.vehicle, REMOVE_DROP);
-        release(world, client, ground);
+        let ground = exit_spot(world, pilot.vehicle, REMOVE_DROP).unwrap_or(pilot.boarded_from);
+        release(world, client, Some(ground));
         remove(world, pilot.vehicle);
         return true;
     }
@@ -461,6 +463,7 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
         .client_meta(id)
         .ok_or("player has disconnected")?
         .controls;
+    let boarded_from = Vec3::from_array(world.player(id).ok_or("player has not spawned")?.origin);
     let identity = math_iw4::angles_to_axis([0.0; 3]);
     players::link_player(
         world,
@@ -498,6 +501,7 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
     slot.pressed_buttons = 0;
     slot.piloting = Some(Pilot {
         vehicle,
+        boarded_from,
         weapons_disabled: controls.weapons_disabled,
         usability_disabled: controls.usability_disabled,
         viewmodel_hidden: controls.viewmodel_hidden,
@@ -884,9 +888,13 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
         .and_then(|client| gunner_input(world, id, client))
         .map(|(point, _)| Vec3::from_array(point));
     let trigger = held & FIRE_GUNS != 0;
+    let mut firing = false;
     for gun in frame.guns.into_iter().flatten() {
         let aim = bore(turrets::muzzle(world, gun), target, nose);
-        turrets::drive(world, gun, id, pilot, aim, trigger, flash_hidden_from)?;
+        firing |= turrets::drive(world, gun, id, pilot, aim, trigger, flash_hidden_from)?;
+    }
+    if let Some(entity) = world.round_script.entities.get_mut(&id) {
+        entity.loop_sound = firing.then(|| GUN_FIRE_LOOP.into());
     }
     if trigger != frame.trigger {
         if let Some(frame) = airframe_mut(world, id) {

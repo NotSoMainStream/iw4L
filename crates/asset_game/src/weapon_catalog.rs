@@ -693,6 +693,33 @@ impl WeaponBuild {
         self.registry.revision = mint_weapon_revision();
     }
 
+    pub fn retain_assets(&mut self, weapon: impl Fn(&str) -> bool, vehicle: impl Fn(&str) -> bool) {
+        let rows = std::mem::take(&mut self.registry.rows);
+        let slots = std::mem::take(&mut self.combat_slots);
+        (self.registry.rows, self.combat_slots) = rows
+            .into_iter()
+            .zip(slots)
+            .enumerate()
+            .filter(|(index, (row, _))| *index == 0 || weapon(&row.name))
+            .map(|(_, pair)| pair)
+            .unzip();
+        self.registry
+            .item_groups
+            .retain(|(_, name), _| weapon(name));
+        self.registry.attachments = Default::default();
+        self.family_tables.clear();
+        self.registry
+            .vehicle_turrets
+            .retain(|name, _| vehicle(name));
+        self.registry
+            .vehicle_compass
+            .retain(|name, _| vehicle(name));
+        self.registry.vehicle_motion.retain(|name, _| vehicle(name));
+        self.registry.vehicle_engine.retain(|name, _| vehicle(name));
+        self.registry.rebuild_name_maps();
+        self.registry.revision = mint_weapon_revision();
+    }
+
     pub fn absorb(&mut self, mut other: Self) {
         self.registry
             .vehicle_compass

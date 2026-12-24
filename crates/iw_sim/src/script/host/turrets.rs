@@ -759,16 +759,17 @@ pub(super) fn drive(
     aim: Vec3,
     held: bool,
     flash_hidden_from: Option<ClientId>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let now = super::players::now_ms(world) as i32;
     let Some(turret) = world.round_script.engine.turrets.get_mut(&object) else {
-        return Ok(());
+        return Ok(false);
     };
     turret.aim = aim.to_array();
     turret.aim_initialized = true;
     turret.manual_firing = held;
-    if !held || !turret.spin.at_speed() || now < turret.next_fire_at {
-        return Ok(());
+    let firing = held && turret.spin.at_speed();
+    if !firing || now < turret.next_fire_at {
+        return Ok(firing);
     }
     let (weapon, spread) = (turret.weapon, turret.player_spread_degrees);
     let interval = world
@@ -794,7 +795,7 @@ pub(super) fn drive(
             .max(now - crate::MATCH_TICK_MS as i32)
             .saturating_add(interval);
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn announce_shot(

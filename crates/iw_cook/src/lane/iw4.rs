@@ -549,9 +549,53 @@ fn load_characters(
     Ok((sink.bodies, sink.materials, sink.xanims))
 }
 
+fn load_vehicles(path: &Path, image: &ZoneImage) -> Result<crate::VehicleAssets, String> {
+    let mut memory = ZoneMemory::for_header(&image.header().map_err(|e| e.to_string())?);
+    let mut stream = memory.stream(&image.bytes).map_err(|e| e.to_string())?;
+    let mut sink = CommonWalkSink::default();
+    sink.set_capture_ns(image.game);
+    sink.set_capture_zone(asset_core::ZoneOwner::from_zone_path(path));
+    let sound = asset_audio::ZoneSoundCapture::for_map(path, image.game, "vehicle");
+    sink.sound = Some(sound);
+    load_zone(&mut stream, &mut sink).map_err(|e| e.to_string())?;
+    let sound = sink
+        .sound
+        .take()
+        .ok_or("sound capture missing")?
+        .finish(Ok(()))?;
+    sink.weapons.resolve_reticles(&sink.materials);
+    sink.weapons.resolve_projectile_fx_edges(&sink.fx);
+    for key in sink.weapons.projectile_model_hints() {
+        if !sink.projectile_meshes.contains(key.namespace, &key.name)
+            && let Some(model) = sink.world_weapons.get(key.namespace, &key.name)
+        {
+            sink.projectile_meshes.absorb_world_weapon(model);
+        }
+    }
+    let mut weapons = sink.weapons.into_build();
+    weapons.resolve_zone_combat_fx(&sink.fx, &sink.tracers);
+    Ok(crate::VehicleAssets {
+        models: sink.scene_models,
+        materials: sink.materials,
+        weapons: crate::MapWeaponAssets {
+            weapons,
+            world_models: Default::default(),
+            projectiles: sink.projectile_meshes,
+            tracers: sink.tracers,
+        },
+        fx: sink.fx,
+        fx_models: sink.fx_models,
+        sound,
+    })
+}
+
 impl ZoneLane for Iw4Lane {
     fn character_loader(&self) -> Option<crate::CharacterLoader> {
         Some(load_characters)
+    }
+
+    fn vehicle_loader(&self) -> Option<crate::VehicleLoader> {
+        Some(load_vehicles)
     }
 
     fn game(&self) -> FamilyId {

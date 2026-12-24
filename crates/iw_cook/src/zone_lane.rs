@@ -222,11 +222,26 @@ pub type CharacterLoader = fn(
     asset_material::MaterialCatalog,
 ) -> Result<CharacterAssets, String>;
 
+pub struct VehicleAssets {
+    pub models: asset_world::MapXModelSceneCatalog,
+    pub materials: asset_material::MaterialCatalog,
+    pub weapons: MapWeaponAssets,
+    pub fx: asset_game::FxCatalog,
+    pub fx_models: asset_game::FxModelCatalog,
+    pub sound: asset_audio::SoundCatalog,
+}
+
+pub type VehicleLoader = fn(&Path, &ZoneImage) -> Result<VehicleAssets, String>;
+
 pub trait ZoneLane: Send + Sync {
     fn game(&self) -> FamilyId;
     fn capabilities(&self) -> &'static [(PreparedCapability, LaneStatus)];
 
     fn character_loader(&self) -> Option<CharacterLoader> {
+        None
+    }
+
+    fn vehicle_loader(&self) -> Option<VehicleLoader> {
         None
     }
 

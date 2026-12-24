@@ -94,6 +94,7 @@ consumed each command. Dedicated hosts and replay without local input report
 a longer route to retain all inputs.
 
 * `noclip` toggles player flight through walls: WASD moves in the view direction, jump rises, crouch/prone descends, sprint speeds up. Repeat to restore gravity and collision. Requires a live player and cheats.
+* `littlebird` spawns a Little Bird over a live player and puts them in the pilot seat; repeat to remove it and return to the ground. Requires cheats and open sky. Look turns, WASD flies, jump climbs, crouch/prone descends, sprint speeds up, use gets out when landed and back in when standing beside it. Only models the level already loads can fly: `littlebird list` names them and `littlebird <model>` picks one. The helicopter is unarmed and takes no damage. For S.S.D.D.: `make map ZONE=iw4:trainer`.
 * `god` toggles invincibility for a live player; repeat it to turn protection off. It blocks damage while cheats are enabled; `kill` still forces death.
 * ADS is `hold +speed_throw`, not `+speed`;
 * Hold Shift (`+breath_sprint`) or bind `+holdbreath` to steady eligible sights

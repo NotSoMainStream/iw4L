@@ -119,6 +119,10 @@ pub enum ClientAction {
     GiveKillstreak {
         name: [u8; MENU_RESPONSE_BYTES],
     },
+
+    ToggleHelicopter {
+        model: [u8; MENU_RESPONSE_BYTES],
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

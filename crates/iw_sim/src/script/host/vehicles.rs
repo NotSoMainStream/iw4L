@@ -9,6 +9,7 @@ use crate::script::{NativeRegistry, RoundScript, Value};
 pub(crate) const DAMAGE: &str = "maps/mp/gametypes/_callbacksetup::codecallback_vehicledamage";
 
 mod engine;
+pub(crate) mod flight;
 pub(super) mod physics;
 mod wheels;
 
@@ -31,6 +32,7 @@ pub(crate) struct Plane {
 pub(crate) struct Heli {
     motion: Option<asset_core::VehicleMotion>,
     physics: Option<physics::Body>,
+    flight: Option<flight::Airframe>,
     path_mode: physics::PathMode,
     engine: Option<engine::Engine>,
     team: Option<u8>,
@@ -115,6 +117,7 @@ impl Default for Heli {
         Self {
             motion: None,
             physics: None,
+            flight: None,
             path_mode: physics::PathMode::default(),
             engine: None,
             team: None,
@@ -1402,6 +1405,7 @@ pub(crate) fn advance(world: &mut World) {
             plane.origin = origin;
         }
     }
+    flight::seat_players(world);
     let ids: Vec<u64> = world.round_script.vehicles.keys().copied().collect();
     let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
     for id in ids {
@@ -1421,8 +1425,14 @@ pub(crate) fn advance(world: &mut World) {
             .and_then(|weapon| world.combat_facts_for(weapon))
             .map_or(100, |facts| facts.fire_time_ms.max(1));
         let before = world.round_script.vehicles[&id].speed;
-        let motion = if world.round_script.vehicles[&id].physics.is_some() {
-            match physics::advance(world, id) {
+        let vehicle = &world.round_script.vehicles[&id];
+        let motion = if vehicle.flight.is_some() || vehicle.physics.is_some() {
+            let moved = if vehicle.flight.is_some() {
+                flight::advance(world, id)
+            } else {
+                physics::advance(world, id)
+            };
+            match moved {
                 Ok(motion) => motion,
                 Err(message) => {
                     world.round_script.vm.fault = Some(crate::script::Fault::at(
@@ -1522,6 +1532,7 @@ pub(crate) fn advance(world: &mut World) {
             raise(world, Value::Object(id), note, args);
         }
         wheels::update(world, id);
+        flight::aim_camera(world, id);
     }
 }
 

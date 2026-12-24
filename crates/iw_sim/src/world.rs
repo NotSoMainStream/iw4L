@@ -871,6 +871,36 @@ impl SimState {
         self.content.vehicle_motion().get(name).copied()
     }
 
+    pub(crate) fn vehicle_definitions(&self) -> impl Iterator<Item = &str> {
+        self.content.vehicle_motion().keys().map(String::as_str)
+    }
+
+    pub(crate) fn rotor_clip(&self, helicopter: &str) -> Option<String> {
+        let rotors = || {
+            self.content
+                .script_model_anims()
+                .keys()
+                .filter(|name| name.contains("rotor"))
+        };
+        rotors()
+            .find(|name| name.replace('_', "").contains(helicopter))
+            .or_else(|| rotors().next())
+            .cloned()
+    }
+
+    pub fn helicopter_models(&self) -> Vec<String> {
+        crate::script::host::vehicles::flight::helicopter_models(
+            self.model_library
+                .iter()
+                .filter(|(_, model)| model.is_some())
+                .map(|(name, _)| name.as_str()),
+        )
+    }
+
+    pub fn flyable_model(&self, requested: &str) -> Result<String, String> {
+        crate::script::host::vehicles::flight::choose_model(&self.helicopter_models(), requested)
+    }
+
     pub fn vehicle_engine(&self, name: &str) -> Option<&asset_core::VehicleEngineSounds> {
         self.content.vehicle_engine().get(name)
     }

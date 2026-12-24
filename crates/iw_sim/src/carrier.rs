@@ -161,6 +161,13 @@ impl SimWorld {
         crate::frame::visit_projectiles(self, visit);
     }
 
+    pub fn is_piloting(&self, client: crate::ClientId) -> bool {
+        self.round_script
+            .players
+            .get(&client.0)
+            .is_some_and(|slot| slot.piloting.is_some())
+    }
+
     pub fn script_mover_count(&self) -> usize {
         crate::frame::script_mover_row_count(self)
     }

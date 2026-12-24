@@ -287,6 +287,8 @@ fn run_players_system(ecs: &mut World) {
             if let Some(slot) = ecs.round_script.players.get_mut(&id.0) {
                 slot.turret_attack_held = cmd.buttons & buttons::ATTACK != 0;
                 slot.movement_input = [cmd.forwardmove, cmd.rightmove];
+                slot.pressed_buttons |= cmd.buttons & !slot.held_buttons;
+                slot.held_buttons = cmd.buttons;
             }
             crate::script::player_commands(ecs, id.0, cmd.buttons, old_buttons);
             let mut cmd = *cmd;
@@ -966,6 +968,13 @@ fn apply_action(world: &mut World, tick: Tick, id: ClientId, action: &ClientActi
             }
             let name = crate::menu_response_text(&name);
             crate::script::give_killstreak(world, id.0, name)
+        }
+        ClientAction::ToggleHelicopter { model } => {
+            if !world.bootstrap_ref().allow_debug_actions {
+                return false;
+            }
+            let model = crate::menu_response_text(&model);
+            crate::script::host::vehicles::flight::toggle(world, id.0, model)
         }
         ClientAction::ForceDeath => {
             if !world.bootstrap_ref().allow_debug_actions

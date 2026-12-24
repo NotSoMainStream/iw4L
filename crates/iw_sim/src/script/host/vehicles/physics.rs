@@ -48,7 +48,7 @@ fn vec(args: &[Value], at: usize) -> Result<Vec3, String> {
     }
 }
 
-fn bounds(world: &mut World, id: u64) -> Result<(Vec3, Vec3), String> {
+pub(super) fn bounds(world: &mut World, id: u64) -> Result<(Vec3, Vec3), String> {
     super::super::presence::settle_collision(world);
     let model = world.round_script.object_field(id, "model");
     if let Value::String(name) = &model {

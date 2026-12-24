@@ -1533,6 +1533,9 @@ pub(crate) fn advance(world: &mut World) {
         }
         wheels::update(world, id);
         flight::aim_camera(world, id);
+        if let Err(error) = flight::operate_weapons(world, id) {
+            diag::warn!(Sim, "littlebird: {error}");
+        }
     }
 }
 

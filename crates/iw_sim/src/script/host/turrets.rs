@@ -14,7 +14,7 @@ mod operator;
 pub(super) use operator::toggle;
 mod spawn;
 mod spin;
-pub(crate) use spawn::initialize_map;
+pub(crate) use spawn::{initialize_map, mount};
 const MAX_TURRETS: usize = 32;
 
 const TURN_RATE_DEG_PER_S: f32 = 360.0;
@@ -747,6 +747,91 @@ fn shoot(world: &mut World, object: u64) -> Result<(), String> {
         turret.next_fire_at = now.saturating_add(interval);
     }
     Ok(())
+}
+
+const NO_FLASH: i32 = -1;
+
+pub(super) fn drive(
+    world: &mut World,
+    object: u64,
+    carrier: u64,
+    client: Option<ClientId>,
+    aim: Vec3,
+    held: bool,
+    flash_hidden_from: Option<ClientId>,
+) -> Result<(), String> {
+    let now = super::players::now_ms(world) as i32;
+    let Some(turret) = world.round_script.engine.turrets.get_mut(&object) else {
+        return Ok(());
+    };
+    turret.aim = aim.to_array();
+    turret.aim_initialized = true;
+    turret.manual_firing = held;
+    if !held || !turret.spin.at_speed() || now < turret.next_fire_at {
+        return Ok(());
+    }
+    let (weapon, spread) = (turret.weapon, turret.player_spread_degrees);
+    let interval = world
+        .combat_facts_for(weapon)
+        .ok_or("turret weapon has no firing facts")?
+        .fire_time_ms
+        .max(1);
+    let from = muzzle(world, object);
+    let direction = super::natives::math::sample_shot_direction(world, aim, spread)?.to_array();
+    fire_bullet(world, carrier, from, direction, weapon, client, None)?;
+    announce_shot(
+        world,
+        object,
+        "tag_flash",
+        weapon,
+        from,
+        direction,
+        flash_hidden_from,
+    );
+    if let Some(turret) = world.round_script.engine.turrets.get_mut(&object) {
+        turret.next_fire_at = turret
+            .next_fire_at
+            .max(now - crate::MATCH_TICK_MS as i32)
+            .saturating_add(interval);
+    }
+    Ok(())
+}
+
+pub(super) fn announce_shot(
+    world: &mut World,
+    object: u64,
+    tag: &str,
+    weapon: u32,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    flash_hidden_from: Option<ClientId>,
+) {
+    let number = world.round_script.entities[&object].number;
+    let flash = super::presence::tag_bone(world, object, tag).unwrap_or(NO_FLASH);
+    let tick = world.step_request.as_ref().expect("step_request").tick;
+    let mut announce = |audience, event_parm| {
+        world.push_entity_event(
+            tick,
+            audience,
+            entity_iw4::EntityEventKind::FIRE_WEAPON,
+            crate::EntityEventPayload {
+                number,
+                attacker_entity_num: number,
+                event_parm,
+                weapon,
+                origin,
+                direction,
+                ..Default::default()
+            },
+        );
+    };
+    match flash_hidden_from {
+        Some(client) => {
+            announce(crate::EventAudience::AllExcept(client), flash);
+            announce(crate::EventAudience::Client(client), NO_FLASH);
+        }
+        None => announce(crate::EventAudience::All, flash),
+    }
 }
 
 pub(crate) fn fire_bullet(

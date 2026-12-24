@@ -915,7 +915,12 @@ impl SimState {
     }
 
     pub fn weapon_index_by_script_name(&self, name: &str) -> Option<u32> {
-        if let Some(&weapon) = self.content.weapons().weapon_script_aliases.get(name) {
+        if let Some(&weapon) = self
+            .content
+            .weapons()
+            .weapon_script_aliases
+            .get(&name.to_ascii_lowercase())
+        {
             return Some(weapon);
         }
         self.content

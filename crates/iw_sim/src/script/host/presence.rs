@@ -1014,6 +1014,16 @@ pub(crate) fn tag_world(
     tag_world_settled(world, object, tag)
 }
 
+pub(crate) fn drawn_pose(world: &World, object: u64) -> Option<([f32; 3], [f32; 3])> {
+    let shown = world.round_script.shown.get(&object)?;
+    Some((shown.origin, shown.angles))
+}
+
+pub(crate) fn tag_bone(world: &mut World, object: u64, tag: &str) -> Option<i32> {
+    with_tag_dobj_settled(world, object, |dobj| dobj.tag_bone(tag))
+        .and_then(|bone| i32::try_from(bone).ok())
+}
+
 /// Query in a read-only batch after collision settlement; no pose/animation writes.
 pub(crate) fn tag_world_settled(
     world: &mut World,

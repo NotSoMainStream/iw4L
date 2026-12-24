@@ -126,6 +126,26 @@ pub(crate) fn new_hud_elem(world: &mut World, audience: HudAudience) -> Result<V
     Ok(Value::Object(id))
 }
 
+pub(crate) fn centered_text(world: &mut World, client: u32, text: &str) -> Result<u64, String> {
+    let elem = new_hud_elem(world, HudAudience::Client(client))?;
+    let (id, slot) = slot_of(world, &elem)?;
+    let text = string_index(world, &Value::string(text))?;
+    edit(world, slot, |s| {
+        s.elem.elem_type = HE_TYPE_TEXT;
+        s.elem.text = text;
+    });
+    for (name, value) in [
+        ("alignx", "center"),
+        ("aligny", "middle"),
+        ("horzalign", "center"),
+        ("vertalign", "middle"),
+    ] {
+        store_field(world, id, name, &Value::string(value))?;
+    }
+    store_field(world, id, "fontscale", &Value::Float(1.5))?;
+    Ok(id)
+}
+
 pub(crate) fn destroy(world: &mut World, id: u64) {
     let slot = world.round_script.hud_slots.remove(&id);
     if let Some(slot) = slot {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::script::host::players::{self, LinkView, PlayerLink};
+use crate::script::host::{audio, hud, presence, turrets, weapons};
 use glam::Vec3;
 use playerstate_iw4::buttons;
 
@@ -16,18 +17,45 @@ const CEILING: f32 = 6000.0;
 const HULL_HALF_WIDTH: f32 = 72.0;
 const SPAWN_STEP: f32 = 32.0;
 const SPAWN_STEPS: usize = 48;
-const BOARD_RADIUS: f32 = 190.0;
+const BOARD_MARGIN: f32 = 70.0;
 const EXIT_DISTANCE: f32 = 120.0;
-const EXIT_DROP: f32 = 160.0;
+const EXIT_CLEARANCE: f32 = 40.0;
+const BODY_SHARE_OF_SPAN: f32 = 0.25;
+const EXIT_DROP: f32 = 120.0;
 const REMOVE_DROP: f32 = 16384.0;
-const CAMERA_DISTANCE: f32 = 460.0;
-const CAMERA_RISE: f32 = 70.0;
+const CAMERA_DISTANCE: f32 = 300.0;
+const CAMERA_LENGTHS: f32 = 1.5;
+const CAMERA_RISE: f32 = 90.0;
 const CAMERA_PITCH: f32 = 80.0;
 const SEAT_BELOW_CENTER: f32 = 40.0;
 const PLAYER_MINS: [f32; 3] = [-15.0, -15.0, 0.0];
 const PLAYER_MAXS: [f32; 3] = [15.0, 15.0, 70.0];
 const MASK_PLAYER_SOLID: u32 = 0x0281_0011;
 const USE: u32 = buttons::USE | buttons::USE_RELOAD;
+const SWITCH_VIEW: u32 = buttons::MELEE_CHARGE;
+const FIRE_GUNS: u32 = buttons::ATTACK;
+const FIRE_ROCKETS: u32 = buttons::THROW;
+const FIRING_ARC: f32 = 40.0;
+const ROCKET_INTERVAL_MS: i32 = 250;
+const ROCKET_AIM_RANGE: f32 = 1000.0;
+const PILOT_TAGS: [&str; 3] = ["tag_pilot1", "tag_driver", "tag_pilot"];
+const EYE_FROM_SEAT: Vec3 = Vec3::new(-17.0, 0.0, 21.5);
+const BENCH_EYE_RISE: f32 = 6.5;
+const GUN_WEAPONS: [&str; 2] = ["minigun_littlebird_spinnup", "minigun_littlebird"];
+const GUN_MOUNTS: [(&str, &str); 2] = [
+    (
+        "tag_minigun_attach_left",
+        "vehicle_little_bird_minigun_left",
+    ),
+    (
+        "tag_minigun_attach_right",
+        "vehicle_little_bird_minigun_right",
+    ),
+];
+const GUN_SPIN_UP: &str = "littlebird_gatling_spinup";
+const GUN_SPIN_DOWN: &str = "littlebird_gatling_cooldown";
+const ROCKET_WEAPON: &str = "littlebird_ffar";
+const ROCKET_TAGS: [&str; 2] = ["tag_missile_left", "tag_missile_right"];
 
 const HELICOPTER_NAMES: [&str; 10] = [
     "littlebird",
@@ -41,14 +69,27 @@ const HELICOPTER_NAMES: [&str; 10] = [
     "ch46",
     "helicopter",
 ];
-const PART_NAMES: [&str; 7] = [
-    "destroy", "_dst", "piece", "wreck", "crash", "rotor", "blade",
+const PART_NAMES: [&str; 10] = [
+    "destroy", "_dest_", "_dst", "_d_", "piece", "wreck", "crash", "rotor", "blade", "minigun",
 ];
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Airframe {
     ceiling: f32,
     grounded: bool,
+    cockpit: bool,
+    eye: Option<Vec3>,
+    guns: [Option<u64>; 2],
+    trigger: bool,
+    rocket: Option<u32>,
+    rockets_fired: usize,
+    next_rocket_ms: i32,
+}
+
+impl Airframe {
+    fn armed(&self) -> bool {
+        self.rocket.is_some() || self.guns.iter().any(Option::is_some)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +98,7 @@ pub(crate) struct Pilot {
     weapons_disabled: bool,
     usability_disabled: bool,
     viewmodel_hidden: bool,
+    sight: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -85,10 +127,13 @@ fn helicopter_rank(name: &str) -> Option<usize> {
 
 pub(crate) fn helicopter_models<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut models: Vec<_> = names
-        .filter_map(|name| Some((helicopter_rank(name)?, name.len(), name.to_owned())))
+        .filter_map(|name| {
+            let unarmed = !name.to_ascii_lowercase().contains("armed");
+            Some((helicopter_rank(name)?, unarmed, name.len(), name.to_owned()))
+        })
         .collect();
     models.sort();
-    models.into_iter().map(|(_, _, name)| name).collect()
+    models.into_iter().map(|(.., name)| name).collect()
 }
 
 pub(crate) fn choose_model(models: &[String], requested: &str) -> Result<String, String> {
@@ -114,7 +159,7 @@ pub(crate) fn choose_model(models: &[String], requested: &str) -> Result<String,
 }
 
 fn tell(world: &mut World, client: u32, text: &str) {
-    let _ = crate::script::host::hud::print(world, Some(client), false, &[Value::string(text)]);
+    let _ = hud::print(world, Some(client), false, &[Value::string(text)]);
 }
 
 fn owner(world: &World, id: u64) -> Option<crate::AuthorityModelOwner> {
@@ -209,7 +254,7 @@ pub(crate) fn toggle(world: &mut World, client: u32, requested: &str) -> bool {
     {
         let ground = exit_spot(world, pilot.vehicle, REMOVE_DROP);
         release(world, client, ground);
-        world.round_script.delete_entity(pilot.vehicle);
+        remove(world, pilot.vehicle);
         return true;
     }
     match spawn(world, client, requested) {
@@ -250,6 +295,13 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
             flight: Some(Airframe {
                 ceiling: ps.origin[2] + CEILING,
                 grounded: false,
+                cockpit: false,
+                eye: None,
+                guns: [None; 2],
+                trigger: false,
+                rocket: None,
+                rockets_fired: 0,
+                next_rocket_ms: 0,
             }),
             ..Heli::default()
         }),
@@ -263,15 +315,104 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
         return Err(error);
     }
     let rotor = kind.and_then(|kind| world.rotor_clip(kind));
+    let size = physics::bounds(world, id)?.1;
+    let frame = equip(world, id, &model)?;
     let entity = world.round_script.entities.get_mut(&id).unwrap();
     entity.can_damage = false;
     entity.anim_op = rotor.map(|clip| Some(clip.as_str().into()));
     diag::info!(
         Sim,
-        "littlebird: client={client} model={model} definition={definition:?} rotor={}",
-        entity.anim_op.is_some()
+        "littlebird: client={client} model={model} definition={definition:?} half={size:.0} rotor={} eye={:?} guns={} rockets={}",
+        entity.anim_op.is_some(),
+        frame.eye,
+        frame.guns.iter().flatten().count(),
+        frame.rocket.is_some()
     );
-    board(world, client, id)
+    board(world, client, id)?;
+    for parked in parked(world) {
+        if parked != id
+            && world.round_script.vehicles[&parked].owner == Some(client)
+            && pilot_of(world, parked).is_none()
+        {
+            remove(world, parked);
+        }
+    }
+    Ok(())
+}
+
+fn airframe(world: &World, id: u64) -> Option<Airframe> {
+    world.round_script.vehicles.get(&id)?.flight
+}
+
+fn airframe_mut(world: &mut World, id: u64) -> Option<&mut Airframe> {
+    world.round_script.vehicles.get_mut(&id)?.flight.as_mut()
+}
+
+fn remove(world: &mut World, id: u64) {
+    for gun in airframe(world, id)
+        .into_iter()
+        .flat_map(|frame| frame.guns)
+        .flatten()
+    {
+        world.round_script.delete_entity(gun);
+    }
+    world.round_script.delete_entity(id);
+}
+
+fn equip(world: &mut World, id: u64, model: &str) -> Result<Airframe, String> {
+    let (origin, angles) = pose(world, id);
+    let axis = math_iw4::angles_to_axis(angles).map(Vec3::from_array);
+    let rise = if model.contains("bench") {
+        BENCH_EYE_RISE
+    } else {
+        0.0
+    };
+    let eye = PILOT_TAGS
+        .into_iter()
+        .filter(|_| helicopter_rank(model) == Some(0))
+        .find_map(|tag| presence::tag_world(world, id, tag))
+        .map(|(at, _)| {
+            let seat = Vec3::from_array(at) - origin;
+            Vec3::from_array(axis.map(|axis| axis.dot(seat))) + EYE_FROM_SEAT + Vec3::Z * rise
+        });
+    let gun = GUN_WEAPONS
+        .into_iter()
+        .find(|name| crate::script_player::weapon_named(world, name).is_ok());
+    let guns = GUN_MOUNTS.map(|(tag, model)| {
+        turrets::mount(world, id, tag, gun?, model)
+            .inspect_err(|error| diag::warn!(Sim, "littlebird: no gun on {tag}: {error}"))
+            .ok()
+    });
+    let rocket = crate::script_player::weapon_named(world, ROCKET_WEAPON)
+        .ok()
+        .filter(|weapon| {
+            guns.iter().any(Option::is_some) && world.missile_launch_facts(*weapon).is_some()
+        });
+    let frame = airframe_mut(world, id).ok_or("vehicle has no flight model")?;
+    frame.eye = eye;
+    frame.guns = guns;
+    frame.rocket = rocket;
+    Ok(*frame)
+}
+
+fn parked(world: &World) -> Vec<u64> {
+    world
+        .round_script
+        .vehicles
+        .iter()
+        .filter(|(id, heli)| heli.flight.is_some() && world.round_script.live(id))
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+fn exit_distance(half: Vec3) -> f32 {
+    (half.y * BODY_SHARE_OF_SPAN + EXIT_CLEARANCE).max(EXIT_DISTANCE)
+}
+
+fn seat(world: &mut World, id: u64) -> Result<Vec3, String> {
+    let (center, _) = physics::bounds(world, id)?;
+    let (origin, angles) = pose(world, id);
+    Ok(origin + rotated(center, angles) - Vec3::Z * SEAT_BELOW_CENTER)
 }
 
 fn place(world: &mut World, id: u64, feet: Vec3) -> Result<(), String> {
@@ -348,6 +489,11 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
     held.weapons_disabled = true;
     held.usability_disabled = true;
     held.viewmodel_hidden = true;
+    let frame = airframe(world, vehicle);
+    let sight = frame
+        .is_some_and(|frame| frame.armed())
+        .then(|| hud::centered_text(world, client, "+").ok())
+        .flatten();
     let slot = world.round_script.players.get_mut(&client).unwrap();
     slot.pressed_buttons = 0;
     slot.piloting = Some(Pilot {
@@ -355,13 +501,27 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
         weapons_disabled: controls.weapons_disabled,
         usability_disabled: controls.usability_disabled,
         viewmodel_hidden: controls.viewmodel_hidden,
+        sight,
     });
     show_body(world, client, false);
     tell(
         world,
         client,
-        "Move: fly   Look: turn   Jump: climb   Crouch: descend   Sprint: faster   Use: get out",
+        "Move: fly   Look: turn   Jump: climb   Crouch: descend   Sprint: faster",
     );
+    let guns = frame.is_some_and(|frame| frame.guns.iter().any(Option::is_some));
+    let rockets = frame.is_some_and(|frame| frame.rocket.is_some());
+    let cockpit = frame.is_some_and(|frame| frame.eye.is_some());
+    let help: String = [
+        (guns, "Fire: miniguns   "),
+        (rockets, "Aim: rockets   "),
+        (cockpit, "Melee: cockpit view   "),
+        (true, "Use: get out"),
+    ]
+    .into_iter()
+    .filter_map(|(shown, text)| shown.then_some(text))
+    .collect();
+    tell(world, client, &help);
     Ok(())
 }
 
@@ -391,6 +551,9 @@ fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
         return;
     };
     let id = crate::ClientId(client);
+    if let Some(sight) = pilot.sight {
+        hud::destroy(world, sight);
+    }
     players::unlink_player(world, client);
     if world.client_meta(id).is_some() {
         let controls = &mut world.client_meta_mut(id).controls;
@@ -399,19 +562,30 @@ fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
         controls.viewmodel_hidden = pilot.viewmodel_hidden;
     }
     show_body(world, client, true);
+    let tick = world.step_request.as_ref().expect("step_request").tick;
+    world.push_entity_event(
+        tick,
+        crate::EventAudience::Client(id),
+        entity_iw4::EntityEventKind::RESET_ADS,
+        crate::EntityEventPayload {
+            number: client as i32,
+            ..Default::default()
+        },
+    );
     if let Some(spot) = spot {
         world.set_origin(id, spot.to_array());
     }
 }
 
 fn exit_spot(world: &mut World, vehicle: u64, drop: f32) -> Option<Vec3> {
-    let (center, _) = physics::bounds(world, vehicle).ok()?;
-    let (origin, angles) = pose(world, vehicle);
-    let middle = origin + rotated(center, angles) - Vec3::Z * SEAT_BELOW_CENTER;
+    let middle = seat(world, vehicle).ok()?;
+    let half = physics::bounds(world, vehicle).ok()?.1;
+    let reach = exit_distance(half);
+    let angles = pose(world, vehicle).1;
     let exclude = owner(world, vehicle);
     [90.0, -90.0, 180.0, 0.0].into_iter().find_map(|turn| {
         let forward = math_iw4::angle_vectors([0.0, angles[1] + turn, 0.0]).0;
-        let side = middle + Vec3::from_array(forward) * EXIT_DISTANCE;
+        let side = middle + Vec3::from_array(forward) * reach;
         let step = |start, end| {
             sweep(
                 world,
@@ -427,7 +601,7 @@ fn exit_spot(world: &mut World, vehicle: u64, drop: f32) -> Option<Vec3> {
         if out.startsolid != 0 || out.fraction < 1.0 {
             return None;
         }
-        let down = side - Vec3::Z * drop;
+        let down = side - Vec3::Z * (half.z + drop);
         let floor = step(side, down);
         (floor.startsolid == 0 && floor.fraction < 1.0 && floor.normal[2] >= 0.7)
             .then(|| side + (down - side) * floor.fraction + Vec3::Z * 0.125)
@@ -440,11 +614,12 @@ pub(super) fn seat_players(world: &mut World) {
         .players
         .iter_mut()
         .map(|(client, slot)| {
-            let used = std::mem::take(&mut slot.pressed_buttons) & USE != 0;
-            (*client, slot.piloting, used)
+            let pressed = std::mem::take(&mut slot.pressed_buttons);
+            (*client, slot.piloting, pressed)
         })
         .collect();
-    for (client, piloting, used) in rows {
+    for (client, piloting, pressed) in rows {
+        let used = pressed & USE != 0;
         let Some(pilot) = piloting else {
             if used {
                 board_nearby(world, client);
@@ -464,6 +639,11 @@ pub(super) fn seat_players(world: &mut World) {
                 Some(spot) => release(world, client, Some(spot)),
                 None => tell(world, client, "Land in the open to get out"),
             }
+        } else if pressed & SWITCH_VIEW != 0
+            && let Some(frame) =
+                airframe_mut(world, pilot.vehicle).filter(|frame| frame.eye.is_some())
+        {
+            frame.cockpit = !frame.cockpit;
         }
     }
 }
@@ -479,17 +659,15 @@ fn board_nearby(world: &mut World, client: u32) {
     else {
         return;
     };
-    let parked: Vec<u64> = world
-        .round_script
-        .vehicles
-        .iter()
-        .filter(|(id, heli)| heli.flight.is_some() && world.round_script.live(id))
-        .map(|(id, _)| *id)
-        .collect();
     let mut nearest: Option<(f32, u64)> = None;
-    for id in parked {
-        let distance = pose(world, id).0.distance(at);
-        if distance <= BOARD_RADIUS
+    for id in parked(world) {
+        let (Ok(seat), Ok((_, half))) = (seat(world, id), physics::bounds(world, id)) else {
+            continue;
+        };
+        let gap = seat - at;
+        let distance = gap.truncate().length();
+        if distance <= exit_distance(half) + BOARD_MARGIN
+            && gap.z.abs() <= half.z + EXIT_DROP
             && nearest.is_none_or(|(best, _)| distance < best)
             && pilot_of(world, id).is_none()
         {
@@ -637,10 +815,19 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
     let Some(client) = pilot_of(world, id) else {
         return;
     };
-    let Ok((center, _)) = physics::bounds(world, id) else {
+    let Ok((center, half)) = physics::bounds(world, id) else {
         return;
     };
-    let (origin, angles) = pose(world, id);
+    let distance = CAMERA_DISTANCE + half.x * CAMERA_LENGTHS;
+    let cockpit = airframe(world, id)
+        .filter(|frame| frame.cockpit)
+        .and_then(|frame| frame.eye);
+    let (origin, angles) = presence::drawn_pose(world, id).map_or_else(
+        || pose(world, id),
+        |(origin, angles)| (Vec3::from_array(origin), angles),
+    );
+    let roll = if cockpit.is_some() { angles[2] } else { 0.0 };
+    let seated = math_iw4::angles_to_axis(angles).map(Vec3::from_array);
     let focus = origin + rotated(center, angles) + Vec3::Z * CAMERA_RISE;
     let Some(view) = world
         .player(crate::ClientId(client))
@@ -651,9 +838,9 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
     let angles = [
         math_iw4::angle_subtract(view[0], 0.0).clamp(-CAMERA_PITCH, CAMERA_PITCH),
         view[1],
-        0.0,
+        roll,
     ];
-    let back = focus - Vec3::from_array(math_iw4::angle_vectors(angles).0) * CAMERA_DISTANCE;
+    let back = focus - Vec3::from_array(math_iw4::angle_vectors(angles).0) * distance;
     let trace = sweep(
         world,
         focus,
@@ -663,7 +850,10 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
         MASK_PLAYER_SOLID,
         owner(world, id),
     );
-    let camera = focus + (back - focus) * trace.fraction;
+    let camera = match cockpit {
+        Some(eye) => origin + seated[0] * eye.x + seated[1] * eye.y + seated[2] * eye.z,
+        None => focus + (back - focus) * trace.fraction,
+    };
     // The renderer hides the entity a linked view names, so this names the pilot.
     world
         .client_meta_mut(crate::ClientId(client))
@@ -672,4 +862,64 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
         origin: camera.to_array(),
         angles,
     });
+}
+
+pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> {
+    let Some(frame) = airframe(world, id).filter(Airframe::armed) else {
+        return Ok(());
+    };
+    let nose = pose(world, id).1;
+    let client = pilot_of(world, id);
+    let pilot = client.map(crate::ClientId);
+    let flash_hidden_from = pilot.filter(|_| frame.cockpit);
+    let held = client
+        .filter(|_| {
+            pilot
+                .and_then(|pilot| world.client_meta(pilot))
+                .is_some_and(|meta| !meta.controls.frozen)
+        })
+        .and_then(|client| world.round_script.players.get(&client))
+        .map_or(0, |slot| slot.held_buttons);
+    let target = client
+        .and_then(|client| gunner_input(world, id, client))
+        .map(|(point, _)| Vec3::from_array(point));
+    let trigger = held & FIRE_GUNS != 0;
+    for gun in frame.guns.into_iter().flatten() {
+        let aim = bore(turrets::muzzle(world, gun), target, nose);
+        turrets::drive(world, gun, id, pilot, aim, trigger, flash_hidden_from)?;
+    }
+    if trigger != frame.trigger {
+        if let Some(frame) = airframe_mut(world, id) {
+            frame.trigger = trigger;
+        }
+        let sound = if trigger { GUN_SPIN_UP } else { GUN_SPIN_DOWN };
+        audio::waits::play(world, &Value::Object(id), &[Value::string(sound)], false)?;
+    }
+    let now = players::now_ms(world) as i32;
+    let Some((weapon, pilot)) = frame
+        .rocket
+        .zip(pilot)
+        .filter(|_| held & FIRE_ROCKETS != 0 && now >= frame.next_rocket_ms)
+    else {
+        return Ok(());
+    };
+    if let Some(frame) = airframe_mut(world, id) {
+        frame.rockets_fired += 1;
+        frame.next_rocket_ms = now + ROCKET_INTERVAL_MS;
+    }
+    let tag = ROCKET_TAGS[frame.rockets_fired % ROCKET_TAGS.len()];
+    let (from, _) = presence::tag_world(world, id, tag).ok_or("helicopter has no rocket pods")?;
+    let aim = bore(from, target, nose);
+    let end = Vec3::from_array(from) + aim * ROCKET_AIM_RANGE;
+    weapons::launch(world, pilot, weapon, from, end.to_array())?;
+    turrets::announce_shot(world, id, tag, weapon, from, aim.to_array(), None);
+    Ok(())
+}
+
+fn bore(from: [f32; 3], target: Option<Vec3>, nose: [f32; 3]) -> Vec3 {
+    let wanted = target
+        .and_then(|target| (target - Vec3::from_array(from)).try_normalize())
+        .map_or(nose, |way| math_iw4::vect_to_angles(way.to_array()));
+    let turn = math_iw4::angle_subtract(wanted[1], nose[1]).clamp(-FIRING_ARC, FIRING_ARC);
+    Vec3::from_array(math_iw4::angle_vectors([wanted[0], nose[1] + turn, 0.0]).0)
 }

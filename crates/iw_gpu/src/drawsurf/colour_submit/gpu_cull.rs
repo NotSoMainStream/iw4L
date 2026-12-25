@@ -749,6 +749,7 @@ impl GpuFrustumCuller {
                             let first = u32::try_from(rows.len()).ok()?;
                             if previous.is_some_and(|prev| same_sun_group(prev, draw))
                                 && let Some(group) = groups.last_mut()
+                                && group.count < super::indirect_compact::MAX_GROUP_DRAWS
                             {
                                 group.count += 1;
                             } else {

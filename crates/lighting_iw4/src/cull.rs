@@ -306,48 +306,6 @@ pub fn light_region_culls_box<'a, H: core::borrow::Borrow<LightRegionHull<'a>>>(
     any
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NonSunPrimaryWalkTrace {
-    pub walk: u32,
-    pub first_volume_hit: u32,
-    pub first_region_hit: u32,
-}
-
-pub fn non_sun_primary_light_walk_trace(
-    lights: &[PrimaryLightCull],
-    sun_primary_index: u32,
-    regions: Option<&[LightRegionHulls<'_>]>,
-    box_mid: [f32; 3],
-    box_half: [f32; 3],
-) -> NonSunPrimaryWalkTrace {
-    let Some(regions) = regions else {
-        return NonSunPrimaryWalkTrace::default();
-    };
-    let start = sun_primary_index.saturating_add(1) as usize;
-    let n = lights.len().min(regions.len());
-    let mut first_volume_hit = 0u32;
-    let mut first_region_hit = 0u32;
-    let mut walk = 0u32;
-    for i in start..n {
-        let volume_cull = cull_box_from_primary_light(&lights[i], box_mid, box_half);
-        if !volume_cull && first_volume_hit == 0 {
-            first_volume_hit = i as u32;
-        }
-        let region_cull = light_region_culls_box(regions[i], lights[i].origin, box_mid, box_half);
-        if !region_cull && first_region_hit == 0 {
-            first_region_hit = i as u32;
-        }
-        if walk == 0 && !volume_cull && !region_cull {
-            walk = i as u32;
-        }
-    }
-    NonSunPrimaryWalkTrace {
-        walk,
-        first_volume_hit,
-        first_region_hit,
-    }
-}
-
 pub const DYN_ENT_PRIMARY_LIGHT_LINK_DIST2_INIT: f32 = f32::MAX;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

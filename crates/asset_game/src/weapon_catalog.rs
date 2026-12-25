@@ -693,6 +693,45 @@ impl WeaponBuild {
         self.registry.revision = mint_weapon_revision();
     }
 
+    pub fn copy_warhead(&mut self, donor: &str, missile: &str) -> bool {
+        let row = |name: &str| {
+            self.registry
+                .rows
+                .iter()
+                .skip(1)
+                .position(|row| row.name.eq_ignore_ascii_case(name))
+                .map(|index| index + 1)
+        };
+        let (Some(donor), Some(missile)) = (row(donor), row(missile)) else {
+            return false;
+        };
+        self.combat_slots[missile].explosion = self.combat_slots[donor].explosion;
+        let WeaponRow {
+            facts,
+            combat_fx,
+            sounds,
+            ..
+        } = self.registry.rows[donor].clone();
+        let row = &mut self.registry.rows[missile];
+        row.facts.impact_type = facts.impact_type;
+        row.facts.damage = facts.damage;
+        row.facts.explosion_radius = facts.explosion_radius;
+        row.facts.explosion_radius_min = facts.explosion_radius_min;
+        row.facts.explosion_inner_damage = facts.explosion_inner_damage;
+        row.facts.explosion_outer_damage = facts.explosion_outer_damage;
+        row.facts.damage_cone_angle = facts.damage_cone_angle;
+        row.facts.projectile_explosion_type = facts.projectile_explosion_type;
+        row.combat_fx.explosion = combat_fx.explosion;
+        row.combat_fx.explosion_hint = combat_fx.explosion_hint;
+        row.sounds.fire = sounds.fire;
+        row.sounds.fire_player = sounds.fire_player;
+        row.sounds.projectile = sounds.projectile;
+        row.sounds.proj_ignition_sound = sounds.proj_ignition_sound;
+        row.sounds.proj_explosion = sounds.proj_explosion;
+        row.preparation.declare_sound_hints(&row.sounds);
+        true
+    }
+
     pub fn retain_assets(&mut self, weapon: impl Fn(&str) -> bool, vehicle: impl Fn(&str) -> bool) {
         let rows = std::mem::take(&mut self.registry.rows);
         let slots = std::mem::take(&mut self.combat_slots);

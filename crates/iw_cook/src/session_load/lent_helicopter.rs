@@ -10,6 +10,7 @@ struct Loan {
     vehicle: &'static str,
     models: &'static [&'static str],
     weapons: &'static [&'static str],
+    warheads: &'static [(&'static str, &'static str)],
     sounds: &'static [&'static str],
     overlays: &'static [&'static str],
 }
@@ -31,6 +32,7 @@ const LOANS: [Loan; 2] = [
             "minigun_littlebird",
             "littlebird_ffar",
         ],
+        warheads: &[],
         sounds: &[
             "littlebird_gatling_spinup",
             "littlebird_gatling_cooldown",
@@ -46,6 +48,7 @@ const LOANS: [Loan; 2] = [
         vehicle: "cobra_minigun_mp",
         models: &["vehicle_apache_mp"],
         weapons: &["cobra_player_minigun", "cobra_ffar", "harrier_ffar"],
+        warheads: &[("remotemissile_projectile", "harrier_ffar")],
         sounds: &[],
         overlays: &["ac130_overlay_105mm", "ac130_overlay_grain"],
     },
@@ -167,6 +170,11 @@ fn trim(
     }
 
     let weapons = &mut assets.weapons.weapons;
+    for (donor, missile) in loan.warheads {
+        if !weapons.copy_warhead(donor, missile) {
+            return Err(format!("no {donor} warhead for {missile}"));
+        }
+    }
     weapons.retain_assets(
         |name| {
             loan.weapons

@@ -2,6 +2,10 @@ use std::path::PathBuf;
 
 use asset_transport::{ensure_artifacts_dir, games_root};
 
+#[cfg(windows)]
+#[global_allocator]
+static PROCESS_ALLOCATOR: diag::MiMalloc = diag::MiMalloc;
+
 const LICENSES: [(&str, &str); 4] = [
     ("LICENSE", include_str!("../../../LICENSE")),
     ("NOTICE", include_str!("../../../NOTICE")),

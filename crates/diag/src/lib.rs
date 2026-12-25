@@ -1,5 +1,8 @@
 pub mod exit;
 
+#[cfg(windows)]
+pub use mimalloc::MiMalloc;
+
 pub fn trim_allocator_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {

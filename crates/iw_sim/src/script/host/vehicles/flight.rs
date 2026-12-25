@@ -76,9 +76,8 @@ const PART_NAMES: [&str; 10] = [
     "destroy", "_dest_", "_dst", "_d_", "piece", "wreck", "crash", "rotor", "blade", "minigun",
 ];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum View {
-    #[default]
     Chase,
     Cockpit,
     Gunner,
@@ -113,7 +112,7 @@ impl Airframe {
             View::Cockpit => gunner,
             View::Gunner => None,
         }
-        .unwrap_or_default()
+        .unwrap_or(View::Chase)
     }
 
     fn camera(&self) -> Option<Vec3> {

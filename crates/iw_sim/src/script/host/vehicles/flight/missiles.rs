@@ -159,31 +159,25 @@ pub(super) fn operate(
     let missile = weapons::launch(world, pilot, weapon, from, end.to_array())?;
     turrets::announce_shot(world, id, tag, weapon, from, aim.to_array(), None);
     if kind.guided
-        && let Some(pilot) = world
-            .round_script
-            .players
-            .get_mut(&pilot.0)
-            .and_then(|slot| slot.piloting.as_mut())
+        && let Some(lased) = lased(world, pilot)
     {
-        pilot.lased.push(missile);
+        lased.push(missile);
     }
     Ok(())
 }
 
+fn lased(world: &mut World, pilot: crate::ClientId) -> Option<&mut Vec<Value>> {
+    let slot = world.round_script.players.get_mut(&pilot.0)?;
+    Some(&mut slot.piloting.as_mut()?.lased)
+}
+
 fn guide(world: &mut World, pilot: crate::ClientId, target: Vec3) {
-    let lased = |world: &mut World| {
-        let slot = world.round_script.players.get_mut(&pilot.0)?;
-        Some(&mut slot.piloting.as_mut()?.lased).map(std::mem::take)
+    let Some(mut missiles) = lased(world, pilot).map(std::mem::take) else {
+        return;
     };
-    let mut missiles = lased(world).unwrap_or_default();
     let point = Value::Vector(target.to_array());
     missiles.retain(|missile| guidance::aim_at(world, missile, &point).is_ok());
-    if let Some(pilot) = world
-        .round_script
-        .players
-        .get_mut(&pilot.0)
-        .and_then(|slot| slot.piloting.as_mut())
-    {
-        pilot.lased = missiles;
+    if let Some(lased) = lased(world, pilot) {
+        *lased = missiles;
     }
 }

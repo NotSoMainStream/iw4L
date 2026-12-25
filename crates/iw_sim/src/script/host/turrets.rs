@@ -779,14 +779,17 @@ pub(super) fn drive(
         .max(1);
     let from = muzzle(world, object);
     let direction = super::natives::math::sample_shot_direction(world, aim, spread)?.to_array();
-    fire_bullet(world, carrier, from, direction, weapon, client, None)?;
+    let id = fire_bullet(world, carrier, from, direction, weapon, client, None)?;
     announce_shot(
         world,
         object,
         "tag_flash",
-        weapon,
-        from,
-        direction,
+        Shot {
+            id,
+            weapon,
+            origin: from,
+            direction,
+        },
         flash_hidden_from,
     );
     if let Some(turret) = world.round_script.engine.turrets.get_mut(&object) {
@@ -798,19 +801,25 @@ pub(super) fn drive(
     Ok(true)
 }
 
+#[derive(Default)]
+pub(super) struct Shot {
+    pub id: u32,
+    pub weapon: u32,
+    pub origin: [f32; 3],
+    pub direction: [f32; 3],
+}
+
 pub(super) fn announce_shot(
     world: &mut World,
     object: u64,
     tag: &str,
-    weapon: u32,
-    origin: [f32; 3],
-    direction: [f32; 3],
+    shot: Shot,
     flash_hidden_from: Option<ClientId>,
 ) {
     let number = world.round_script.entities[&object].number;
     let flash = super::presence::tag_bone(world, object, tag).unwrap_or(NO_FLASH);
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    let mut announce = |audience, event_parm| {
+    let mut announce = |audience, simulation_flags| {
         world.push_entity_event(
             tick,
             audience,
@@ -818,20 +827,22 @@ pub(super) fn announce_shot(
             crate::EntityEventPayload {
                 number,
                 attacker_entity_num: number,
-                event_parm,
-                weapon,
-                origin,
-                direction,
+                event_parm: flash,
+                weapon: shot.weapon,
+                correlation: shot.id,
+                origin: shot.origin,
+                direction: shot.direction,
+                simulation_flags,
                 ..Default::default()
             },
         );
     };
     match flash_hidden_from {
         Some(client) => {
-            announce(crate::EventAudience::AllExcept(client), flash);
-            announce(crate::EventAudience::Client(client), NO_FLASH);
+            announce(crate::EventAudience::AllExcept(client), 0);
+            announce(crate::EventAudience::Client(client), crate::FLASH_HIDDEN);
         }
-        None => announce(crate::EventAudience::All, flash),
+        None => announce(crate::EventAudience::All, 0),
     }
 }
 
@@ -843,7 +854,7 @@ pub(crate) fn fire_bullet(
     weapon: u32,
     attacker: Option<ClientId>,
     attacker_entity: Option<crate::ScriptModelId>,
-) -> Result<(), String> {
+) -> Result<u32, String> {
     let facts = world
         .combat_facts_for(weapon)
         .ok_or("bullet weapon has no executable firing facts")?;
@@ -879,6 +890,20 @@ pub(crate) fn fire_bullet(
             super::players::now_ms(world) as i32,
         )?;
     }
+    let correlation = world.alloc_shot_id().0;
+    let number = world.round_script.entities[&object].number;
+    if let TraceOutcome::Miss { end } = outcome
+        && attacker.is_some()
+    {
+        world.push_pellet_fx(crate::PelletFxRecord {
+            attacker: number,
+            weapon,
+            correlation,
+            start: from,
+            end,
+            ..Default::default()
+        });
+    }
     let TraceOutcome::Hit {
         collider,
         end,
@@ -886,7 +911,7 @@ pub(crate) fn fire_bullet(
         ..
     } = outcome
     else {
-        return Ok(());
+        return Ok(correlation);
     };
     let distance = (0..3)
         .map(|i| (end[i] - from[i]).powi(2))
@@ -906,11 +931,10 @@ pub(crate) fn fire_bullet(
         ColliderId::Player { .. } | ColliderId::World { .. } => None,
         _ => match collider_entity(world, collider) {
             Value::Object(hit) => Some(hit),
-            _ => return Ok(()),
+            _ => return Ok(correlation),
         },
     };
     let runtime = &world.round_script;
-    let number = runtime.entities[&object].number;
     let other_entity_num = match collider {
         ColliderId::Player { client, .. } => client.0 as i32,
         _ => hit
@@ -930,7 +954,6 @@ pub(crate) fn fire_bullet(
         clipmap_iw4::trace::surface_type_from_flags(surface_flags) as u8
     };
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    let correlation = world.alloc_shot_id().0;
     let payload = crate::EntityEventPayload {
         number,
         attacker_entity_num: number,
@@ -966,13 +989,13 @@ pub(crate) fn fire_bullet(
     let runtime = &world.round_script;
     let target = match collider {
         ColliderId::Player { client, .. } => crate::script::HitTarget::Player(client),
-        ColliderId::World { .. } => return Ok(()),
+        ColliderId::World { .. } => return Ok(correlation),
         _ => match hit.and_then(|hit| runtime.entities.get(&hit)) {
             Some(e) if e.can_damage => match e.presence {
                 Some(presence) => crate::script::HitTarget::Entity(presence),
-                None => return Ok(()),
+                None => return Ok(correlation),
             },
-            _ => return Ok(()),
+            _ => return Ok(correlation),
         },
     };
     let inflictor = runtime.entities.get(&object).and_then(|e| e.presence);
@@ -989,5 +1012,5 @@ pub(crate) fn fire_bullet(
         flags: 0,
         hitloc,
     });
-    Ok(())
+    Ok(correlation)
 }

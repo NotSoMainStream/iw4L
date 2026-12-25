@@ -63,6 +63,8 @@ pub struct EntityEventPayload {
     pub simulation_flags: u8,
 }
 
+pub const FLASH_HIDDEN: u8 = 1 << 1;
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EntityEventRecord {
     pub sequence: EventSequence,

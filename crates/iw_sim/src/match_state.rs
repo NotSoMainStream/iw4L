@@ -27,8 +27,8 @@ pub use client_view::{
     ScriptWaterSheeting, ViewEffects, VisionChange, is_postfx_dvar,
 };
 pub use events::{
-    EntityEventPayload, EntityEventRecord, EventAudience, EventRecord, PelletFxRecord,
-    SIM_EVENT_ROSTER, SimEvent, SimEventRow, sim_event_is_reliable,
+    EntityEventPayload, EntityEventRecord, EventAudience, EventRecord, FLASH_HIDDEN,
+    PelletFxRecord, SIM_EVENT_ROSTER, SimEvent, SimEventRow, sim_event_is_reliable,
 };
 pub use loadout::{
     CLASS_CATALOG_DEATHSTREAKS, CLASS_CATALOG_PERKS, ClassDef, ClassRejectReason, IW4_CAMOS,

@@ -9,7 +9,7 @@ use crate::presentation_fx::present::{
 };
 use crate::presentation_fx::{
     FireFxOccurrence, FireFxOutcome, FireFxRequest, HostFxSystem, PreparedFxCatalog,
-    PreparedImpactFx, PreparedTracers, PresentedFireFx, TracerDrawGate, TracerPellet,
+    PreparedImpactFx, PreparedTracers, PresentedFireFx, ShotBarrels, TracerDrawGate, TracerPellet,
     TracerSegment, TracerSpawnSkip, TracerWorld,
 };
 
@@ -219,6 +219,7 @@ impl<'w> PelletFxPresentation<'w> {
         request: FireFxRequest,
         record: &sim::PelletFxRecord,
         target: Option<u16>,
+        barrels: &ShotBarrels,
         scene: Option<&dyn FxScene>,
     ) {
         let mut placed = *record;
@@ -276,7 +277,9 @@ impl<'w> PelletFxPresentation<'w> {
                 .map(|fx| fx.tracer)
                 .unwrap_or(assets::AssetEdge::Absent);
             let own_shot = attacker_entity_num == local_number;
-            let source_id = attacker_entity_num.max(0) as u32;
+            let barrel = barrels.get(&correlation).copied();
+            let source_id =
+                barrel.map_or(attacker_entity_num.max(0) as u32, |barrel| barrel.number);
             let tracer_pellet = TracerPellet {
                 cause: request.cause,
                 source_id,
@@ -298,7 +301,8 @@ impl<'w> PelletFxPresentation<'w> {
                     }
                 })
                 .flatten()
-                .map(|target| target.orientation.origin);
+                .map(|target| target.orientation.origin)
+                .or(barrel.map(|barrel| barrel.muzzle));
             let start = tag_start.unwrap_or(seg_start);
             match tracers.map(|t| {
                 tracer_world.try_spawn(
@@ -310,6 +314,7 @@ impl<'w> PelletFxPresentation<'w> {
                         start,
                         end: seg_end,
                         own_shot,
+                        barrel,
                     },
                     FxMsec::from_host(&impact.host.0),
                 )

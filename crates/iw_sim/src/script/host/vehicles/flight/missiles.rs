@@ -159,7 +159,13 @@ pub(super) fn operate(
     let speed = Vec3::from_array(world.round_script.vehicles[&id].velocity).dot(aim);
     let carried = (aim * speed.max(0.0)).to_array();
     let missile = weapons::launch(world, pilot, weapon, from, end.to_array(), carried)?;
-    turrets::announce_shot(world, id, tag, weapon, from, aim.to_array(), None);
+    let shot = turrets::Shot {
+        weapon,
+        origin: from,
+        direction: aim.to_array(),
+        ..Default::default()
+    };
+    turrets::announce_shot(world, id, tag, shot, None);
     if kind.guided
         && let Some(lased) = lased(world, pilot)
     {

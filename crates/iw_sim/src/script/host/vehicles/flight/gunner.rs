@@ -176,14 +176,17 @@ pub(super) fn operate(
     let from = turrets::muzzle(world, id);
     let direction =
         natives::math::sample_shot_direction(world, toward(from), SPREAD_DEGREES)?.to_array();
-    turrets::fire_bullet(world, id, from, direction, gun.weapon, pilot, None)?;
+    let shot = turrets::fire_bullet(world, id, from, direction, gun.weapon, pilot, None)?;
     turrets::announce_shot(
         world,
         id,
         MUZZLE_TAG,
-        gun.weapon,
-        from,
-        direction,
+        turrets::Shot {
+            id: shot,
+            weapon: gun.weapon,
+            origin: from,
+            direction,
+        },
         pilot.filter(|_| frame.view != View::Chase),
     );
     if frame.gunning() {

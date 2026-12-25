@@ -1,5 +1,7 @@
 use super::bmodel_owner_for_surf;
-use super::common::{retained_draw_order_tie, with_catalog, world_surface_rank};
+use super::common::{
+    mix_draw_membership, retained_draw_order_tie, with_catalog, world_surface_rank,
+};
 use super::smodel::{
     SmodelBucketEmitSource, SmodelDestinationPass, SmodelDestinationWriter, smodel_lod_path,
     smodel_vis_skips_slot,
@@ -20,6 +22,55 @@ const fn bsp_lane(kind: asset_world::CameraRangeKind) -> BspCameraLane {
         asset_world::CameraRangeKind::LitTrans => BspCameraLane::LitTrans,
         asset_world::CameraRangeKind::Decal => BspCameraLane::Decal,
         asset_world::CameraRangeKind::Emissive => BspCameraLane::Emissive,
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BrushDrawLane {
+    source: Option<u64>,
+    items: Vec<RetainedDrawItem>,
+    owner: HashMap<u16, u32>,
+    pub(crate) colour: Vec<RetainedDrawItem>,
+    pub(crate) emissive: Vec<RetainedDrawItem>,
+    membership_hash: u64,
+    pub(crate) membership_revision: u64,
+    pub(crate) payload_revision: u64,
+}
+
+impl BrushDrawLane {
+    pub(crate) fn items(&self) -> &[RetainedDrawItem] {
+        &self.items
+    }
+
+    fn compose(&mut self, source: u64, catalog_generation: u64) {
+        use crate::assemble::drawsurf::FrameProductKind;
+        use crate::assemble::drawsurf::list::{CONTENT_ID_SEED, mix_content_id};
+        self.items
+            .sort_by_key(|row| (row.host_sort_key(), retained_draw_order_tie(&row.kind)));
+        self.owner.clear();
+        self.colour.clear();
+        self.emissive.clear();
+        let mut id = CONTENT_ID_SEED;
+        mix_content_id(&mut id, catalog_generation);
+        for (index, item) in self.items.iter().enumerate() {
+            mix_draw_membership(&mut id, item);
+            if let RetainedDrawKind::World { surf, .. } = item.kind {
+                self.owner.entry(surf).or_insert(index as u32);
+            }
+            match crate::assemble::drawsurf::frame_product_kind_for_camera_region(
+                item.camera_region,
+            ) {
+                Some(FrameProductKind::Colour) => self.colour.push(*item),
+                Some(FrameProductKind::Emissive) => self.emissive.push(*item),
+                Some(_) | None => {}
+            }
+        }
+        if self.membership_hash != id {
+            self.membership_hash = id;
+            self.membership_revision = self.membership_revision.wrapping_add(1);
+        }
+        self.payload_revision = self.payload_revision.wrapping_add(1);
+        self.source = Some(source);
     }
 }
 
@@ -52,6 +103,8 @@ pub struct StaticDrawLane {
     pub(crate) world_run_surfs: Vec<u16>,
 
     pub(crate) membership_revision: u64,
+
+    pub(crate) brushes: BrushDrawLane,
 }
 
 impl StaticDrawLane {
@@ -60,7 +113,10 @@ impl StaticDrawLane {
     }
 
     pub(crate) fn world_owner(&self, surf: u16) -> Option<&RetainedDrawItem> {
-        self.world_owner.get(&surf).map(|&i| self.row(i))
+        self.world_owner
+            .get(&surf)
+            .map(|&i| self.row(i))
+            .or_else(|| Some(&self.brushes.items[*self.brushes.owner.get(&surf)? as usize]))
     }
 
     pub(crate) fn smodel_owner(
@@ -341,8 +397,8 @@ fn materialize_world_runs(world: &mut [RetainedDrawItem], ordered: &[u32], table
     }
 }
 
-fn emit_world_static_lane(
-    list: &mut StaticDrawLane,
+fn emit_world_lane(
+    out: &mut Vec<RetainedDrawItem>,
     world_list: &[WorldDrawItem],
     world_plan: Option<&crate::assemble::drawsurf::WorldDrawGpuPlan>,
     scene: Option<&WorldScene>,
@@ -387,7 +443,7 @@ fn emit_world_static_lane(
             item.key,
             catalog,
         );
-        list.world_items.push(with_catalog(
+        out.push(with_catalog(
             item.key,
             world_rank,
             kind,
@@ -613,7 +669,10 @@ pub(crate) fn rebuild_static_draw_lane_into(
     let runtime = &frontend.material_generation;
     let smodel_vis = dpvs.smodel_vis.as_slice();
     let world_list = scene.and_then(|s| s.cull.as_ref()).map(|c| &c.draws);
-    let world_id = world_list.map_or(0, |list| list.content_id);
+    let world_id = world_list.map_or(0, |list| list.static_id);
+    let (world_rows, brush_rows) = world_list.map_or((&[][..], &[][..]), |list| {
+        list.items.split_at(list.static_len)
+    });
     let vis_id = dpvs.smodel_vis_id;
     let eye = prepared.ready.then_some(prepared.eye);
     let lod_args = lod_ramp.args();
@@ -648,6 +707,18 @@ pub(crate) fn rebuild_static_draw_lane_into(
             !list.ordered.is_empty(),
         );
     list.generation_id = runtime.catalog.generation_id();
+    let brush_id = world_list.map_or(0, |list| list.content_id);
+    if !generation_hold || list.brushes.source != Some(brush_id) {
+        list.brushes.items.clear();
+        emit_world_lane(
+            &mut list.brushes.items,
+            brush_rows,
+            world_plan,
+            scene,
+            &runtime.catalog,
+        );
+        list.brushes.compose(brush_id, list.generation_id.get());
+    }
     if !reuse {
         let world_hold = world_static_reusable(
             list.last_static.as_ref().map(|(world, _, _)| *world),
@@ -690,9 +761,9 @@ pub(crate) fn rebuild_static_draw_lane_into(
                 list.last_smodel_picks.clear();
             }
             if !world_hold {
-                emit_world_static_lane(
-                    list,
-                    world_list.map_or(&[], |l| l.items.as_slice()),
+                emit_world_lane(
+                    &mut list.world_items,
+                    world_rows,
                     world_plan,
                     scene,
                     &runtime.catalog,

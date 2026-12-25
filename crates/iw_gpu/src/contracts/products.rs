@@ -349,7 +349,7 @@ pub struct FrameProductsSnapshot {
     pub world_run_surfs: Vec<u16>,
 
     pub world_run_revision: u64,
-    pub camera_payload_revision: [u64; 2],
+    pub camera_payload_revision: [u64; 3],
     pub camera_lod: Option<ModelLodFrame>,
     pub camera_model_planes: Vec<[f32; 4]>,
 }
@@ -361,7 +361,7 @@ impl FrameProductsSnapshot {
             products: FrameProductKind::ALL.map(FrameProduct::missing),
             world_run_surfs: Vec::new(),
             world_run_revision: 0,
-            camera_payload_revision: [0; 2],
+            camera_payload_revision: [0; 3],
             camera_lod: None,
             camera_model_planes: Vec::new(),
         }

@@ -15,7 +15,7 @@ struct Loan {
     overlays: &'static [&'static str],
 }
 
-const LOANS: [Loan; 2] = [
+const LOANS: [Loan; 3] = [
     Loan {
         name: "Little Bird",
         lender: "boneyard",
@@ -41,10 +41,22 @@ const LOANS: [Loan; 2] = [
         overlays: &[],
     },
     Loan {
+        name: "Little Bird rockets",
+        lender: "boneyard",
+        sound_lender: None,
+        borrowers: &["gulag"],
+        vehicle: "",
+        models: &[],
+        weapons: &["littlebird_ffar"],
+        warheads: &[],
+        sounds: &[],
+        overlays: &[],
+    },
+    Loan {
         name: "Chopper Gunner Apache",
         lender: "common_mp",
         sound_lender: Some("localized_common_mp"),
-        borrowers: &["trainer", "boneyard", "roadkill"],
+        borrowers: &["trainer", "boneyard", "roadkill", "gulag"],
         vehicle: "cobra_minigun_mp",
         models: &["vehicle_apache_mp"],
         weapons: &["cobra_player_minigun", "cobra_ffar", "harrier_ffar"],

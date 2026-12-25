@@ -420,6 +420,11 @@ pub fn sync_camera_from_presented(
         place_camera(scene_cam, listener, space, pose);
         kick.refdef_vieworg = pose.origin;
         kick.refdef_view_angles = pose.angles;
+        let stowed = presentation
+            .snapshot()
+            .and_then(|snapshot| snapshot.meta.for_client(presentation.client_id()))
+            .is_some_and(sim::ClientSnapshotMeta::weapon_stowed);
+        let viewmodel = if stowed { 0 } else { viewmodel };
         let horiz = fpv_horizontal_fov(
             script_fov(
                 presentation.presented,

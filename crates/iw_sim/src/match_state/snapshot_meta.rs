@@ -84,6 +84,12 @@ pub struct ClientSnapshotMeta {
     pub location_selection: Option<LocationSelection>,
 }
 
+impl ClientSnapshotMeta {
+    pub fn weapon_stowed(&self) -> bool {
+        self.controls.weapons_disabled && self.linked_weapon_view.is_some()
+    }
+}
+
 /// Script-selected player appearance. No row means the ordinary player kit;
 /// a row with no semantic model explicitly clears the body (SetModel("")).
 #[derive(Clone, Debug, PartialEq)]

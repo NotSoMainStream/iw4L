@@ -644,7 +644,9 @@ pub(crate) fn update_weaponbar(
     let dvars = snapshot
         .map(|s| s.meta.script_dvars(client))
         .unwrap_or_default();
-    let hide_ammo = ammo_hud_hidden(ps) || dvars.int("ammocounterhide").is_some_and(|v| v != 0);
+    let hide_ammo = ammo_hud_hidden(ps)
+        || meta.is_some_and(sim::ClientSnapshotMeta::weapon_stowed)
+        || dvars.int("ammocounterhide").is_some_and(|v| v != 0);
     let cg_time = net.frame_clock.time();
     let shock_screen_type = presentation
         .shellshock()

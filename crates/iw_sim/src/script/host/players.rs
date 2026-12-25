@@ -1579,6 +1579,9 @@ pub(crate) fn link_parent_pose(
 }
 
 pub(crate) fn link_player(world: &mut World, client: u32, link: PlayerLink) {
+    let Some(link) = super::vehicles::flight::reserve_seat(world, client, link) else {
+        return;
+    };
     let id = ClientId(client);
     if world.client_meta(id).is_some() {
         world.client_meta_mut(id).controls.linked = true;

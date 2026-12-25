@@ -1025,6 +1025,7 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
     // Re-evaluate the same target used by the hint after any script movement
     // or usability changes earlier in this tick.
     super::physics::select_usables(world);
+    let rides = super::vehicles::flight::reserved_ride_bounds(world);
     let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let mut raised = Vec::new();
     let mut turret_presses = Vec::new();
@@ -1119,7 +1120,12 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
                     continue;
                 }
                 let (mins, maxs) = toucher(&mut runtime, &world, player);
-                if !volume.touches(mins, maxs) || look_at && !looks_into(&world, client, &volume) {
+                let touched = volume.touches(mins, maxs)
+                    || kind != Fires::Use
+                        && rides.iter().any(|(pilot, mins, maxs)| {
+                            *pilot == client && volume.touches(*mins, *maxs)
+                        });
+                if !touched || look_at && !looks_into(world, client, &volume) {
                     continue;
                 }
                 raised.push((trigger, player));

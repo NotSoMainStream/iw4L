@@ -3,6 +3,7 @@ use super::super::arrays::new_array;
 use super::super::hud;
 use super::super::players;
 use super::super::tables::perk_slot_code;
+use super::super::vehicles;
 use crate::SimWorld as World;
 use crate::script::Namespace::Method;
 use crate::script::host::registry::{engine_fns, entity_methods};
@@ -1174,7 +1175,7 @@ fn controls(
     set: impl FnOnce(&mut crate::match_state::ScriptControls),
 ) -> Result<Value, String> {
     let id = client_of(world, receiver)?;
-    set(&mut world.client_meta_mut(id).controls);
+    vehicles::flight::set_mission_controls(world, id, set);
     Ok(Value::Undefined)
 }
 

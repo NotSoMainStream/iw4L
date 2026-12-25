@@ -6,6 +6,7 @@ use super::super::model_state::player_appearance;
 use super::super::players;
 use super::super::presence;
 use super::super::triggers;
+use super::super::vehicles;
 use super::iw4::precache;
 use crate::SimWorld as World;
 use crate::bullet_collision::{
@@ -1323,7 +1324,9 @@ fn register_motion(registry: &mut NativeRegistry) {
                 });
         },
         "unlink" => |world, receiver, _| {
-            if let Some(client) = runtime(world).player_client_of(receiver) {
+            if let Some(client) = runtime(world).player_client_of(receiver)
+                && !vehicles::flight::give_up_seat(world, client)
+            {
                 players::unlink_player(world, client);
             }
             with_entity(world, receiver, |e| e.linked_to = None)

@@ -288,7 +288,7 @@ pub(crate) fn update_reticle(
     let stowed = presentation
         .snapshot()
         .and_then(|snapshot| snapshot.meta.for_client(presentation.client_id()))
-        .is_some_and(|meta| meta.controls.weapons_disabled && meta.linked_weapon_view.is_some());
+        .is_some_and(sim::ClientSnapshotMeta::weapon_stowed);
     if stowed {
         renderer.hide();
         return;

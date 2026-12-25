@@ -1,5 +1,7 @@
 use super::*;
-use crate::script::host::players::{self, LinkView, PlayerLink};
+use crate::match_state::ScriptControls;
+use crate::script::host::players::links::{self, GroundReference};
+use crate::script::host::players::{self, LinkView, PlayerLink, PlayerSlot};
 use crate::script::host::{audio, guidance, hud, presence, turrets, weapons};
 use glam::Vec3;
 use playerstate_iw4::buttons;
@@ -31,6 +33,7 @@ const CAMERA_LENGTHS: f32 = 1.5;
 const CAMERA_HEIGHTS: f32 = 1.55;
 const CAMERA_PITCH: f32 = 80.0;
 const SEAT_BELOW_CENTER: f32 = 40.0;
+const RIDE_LINKS: usize = 8;
 const PLAYER_MINS: [f32; 3] = [-15.0, -15.0, 0.0];
 const PLAYER_MAXS: [f32; 3] = [15.0, 15.0, 70.0];
 const MASK_PLAYER_SOLID: u32 = 0x0281_0011;
@@ -127,13 +130,34 @@ impl Airframe {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pilot {
     vehicle: u64,
-    boarded_from: Vec3,
+    boarded_from: Option<Vec3>,
+    seat: Option<PlayerLink>,
+    ground: GroundReference,
     weapons_disabled: bool,
     usability_disabled: bool,
     viewmodel_hidden: bool,
     sights: [Option<u64>; 2],
     scope: Option<gunner::Scope>,
     lased: Vec<Value>,
+}
+
+impl Pilot {
+    fn hide_from_mission(&mut self, controls: &mut ScriptControls) {
+        self.weapons_disabled = std::mem::replace(&mut controls.weapons_disabled, true);
+        self.usability_disabled = std::mem::replace(&mut controls.usability_disabled, true);
+        self.viewmodel_hidden = std::mem::replace(&mut controls.viewmodel_hidden, true);
+    }
+
+    fn show_to_mission(&self, controls: &mut ScriptControls) {
+        controls.weapons_disabled = self.weapons_disabled;
+        controls.usability_disabled = self.usability_disabled;
+        controls.viewmodel_hidden = self.viewmodel_hidden;
+    }
+
+    pub(crate) fn mission_entities(&self) -> impl Iterator<Item = u64> + '_ {
+        let seat = self.seat.as_ref().map(|seat| seat.parent);
+        seat.into_iter().chain(self.ground.entity)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -300,6 +324,162 @@ pub(crate) fn aircraft_of(world: &World, client: crate::ClientId) -> Option<crat
     script.entities.get(&pilot.vehicle)?.presence
 }
 
+fn mission_ride(world: &mut World, link: &PlayerLink) -> Option<u64> {
+    let mut at = link.parent;
+    for _ in 0..RIDE_LINKS {
+        if !world.round_script.live(&at) {
+            return None;
+        }
+        let scripted = world
+            .round_script
+            .vehicles
+            .get(&at)
+            .is_some_and(|heli| heli.flight.is_none());
+        if scripted
+            && let Value::String(model) = players::entity_field(world, at, "model")
+            && helicopter_rank(&model).is_some()
+        {
+            return Some(at);
+        }
+        at = world
+            .round_script
+            .entities
+            .get(&at)?
+            .linked_to
+            .as_ref()?
+            .parent;
+    }
+    None
+}
+
+fn seated_on(world: &mut World, client: u32) -> Option<u64> {
+    let link = world.round_script.players.get(&client)?.link.clone()?;
+    mission_ride(world, &link)
+}
+
+pub(crate) fn reserved_ride_bounds(world: &mut World) -> Vec<(u32, [f32; 3], [f32; 3])> {
+    let seats: Vec<_> = world
+        .round_script
+        .players
+        .iter()
+        .filter_map(|(client, slot)| Some((*client, slot.piloting.as_ref()?.seat.clone()?)))
+        .collect();
+    seats
+        .into_iter()
+        .filter_map(|(client, seat)| {
+            let ride = mission_ride(world, &seat)?;
+            let (center, half) = physics::bounds(world, ride).ok()?;
+            let (origin, angles) = pose(world, ride);
+            let axis = math_iw4::angles_to_axis(angles).map(Vec3::from_array);
+            let middle = origin + rotated(center, angles);
+            let reach = axis[0].abs() * half.x + axis[1].abs() * half.y + axis[2].abs() * half.z;
+            Some((
+                client,
+                (middle - reach).to_array(),
+                (middle + reach).to_array(),
+            ))
+        })
+        .collect()
+}
+
+pub(crate) fn reserve_seat(world: &mut World, client: u32, link: PlayerLink) -> Option<PlayerLink> {
+    let flying = world
+        .round_script
+        .players
+        .get(&client)
+        .is_some_and(|slot| slot.piloting.is_some());
+    if !flying || mission_ride(world, &link).is_none() {
+        return Some(link);
+    }
+    let slot = world.round_script.players.get_mut(&client)?;
+    slot.piloting.as_mut()?.seat = Some(link);
+    None
+}
+
+pub(crate) fn give_up_seat(world: &mut World, client: u32) -> bool {
+    let Some(slot) = world.round_script.players.get_mut(&client) else {
+        return false;
+    };
+    match &mut slot.piloting {
+        Some(pilot) if in_cockpit(&slot.link, pilot) => {
+            pilot.seat = None;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn in_cockpit(link: &Option<PlayerLink>, pilot: &Pilot) -> bool {
+    link.as_ref()
+        .is_some_and(|link| link.parent == pilot.vehicle)
+}
+
+pub(crate) fn mission_link(slot: &mut PlayerSlot) -> Option<&mut PlayerLink> {
+    match &mut slot.piloting {
+        Some(pilot) if in_cockpit(&slot.link, pilot) => pilot.seat.as_mut(),
+        _ => slot.link.as_mut(),
+    }
+}
+
+pub(crate) fn mission_ground(slot: &mut PlayerSlot) -> Option<&mut GroundReference> {
+    slot.piloting.as_mut().map(|pilot| &mut pilot.ground)
+}
+
+pub(crate) fn set_mission_controls(
+    world: &mut World,
+    id: crate::ClientId,
+    set: impl FnOnce(&mut ScriptControls),
+) {
+    let mut controls = world.client_meta_mut(id).controls;
+    let pilot = world
+        .round_script
+        .players
+        .get_mut(&id.0)
+        .and_then(|slot| slot.piloting.as_mut());
+    if let Some(pilot) = pilot {
+        pilot.show_to_mission(&mut controls);
+        set(&mut controls);
+        pilot.hide_from_mission(&mut controls);
+    } else {
+        set(&mut controls);
+    }
+    world.client_meta_mut(id).controls = controls;
+}
+
+fn resume_seat(
+    world: &mut World,
+    client: u32,
+    mut ground: GroundReference,
+    seat: Option<PlayerLink>,
+) -> bool {
+    if let Some(entity) = ground.entity.filter(|id| world.round_script.live(id)) {
+        ground.axis = math_iw4::angles_to_axis(pose(world, entity).1);
+    }
+    let reference = ground.axis;
+    if let Some(slot) = world.round_script.players.get_mut(&client) {
+        slot.ground_reference = ground;
+    }
+    let Some(seat) =
+        seat.filter(|seat| alive(world, client) && world.round_script.live(&seat.parent))
+    else {
+        return false;
+    };
+    let Ok((_, axis)) = players::link_parent_pose(world, seat.parent, seat.tag.as_deref()) else {
+        return false;
+    };
+    links::write_view(world, client, math_iw4::axis_to_angles(axis));
+    players::link_player(
+        world,
+        client,
+        PlayerLink {
+            parent_axis: links::relative(axis, reference),
+            blend: None,
+            ..seat
+        },
+    );
+    true
+}
+
 pub(crate) fn toggle(world: &mut World, client: u32, requested: &str) -> bool {
     if let Some(pilot) = world
         .round_script
@@ -307,8 +487,15 @@ pub(crate) fn toggle(world: &mut World, client: u32, requested: &str) -> bool {
         .get(&client)
         .and_then(|slot| slot.piloting.clone())
     {
-        let ground = exit_spot(world, pilot.vehicle, REMOVE_DROP).unwrap_or(pilot.boarded_from);
-        release(world, client, Some(ground));
+        let seated = pilot
+            .seat
+            .is_some_and(|seat| world.round_script.live(&seat.parent));
+        let ground = exit_spot(world, pilot.vehicle, REMOVE_DROP).or(pilot.boarded_from);
+        if ground.is_none() && !seated {
+            tell(world, client, "No ground below; fly over land first");
+            return false;
+        }
+        release(world, client, ground);
         remove(world, pilot.vehicle);
         return true;
     }
@@ -338,6 +525,9 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
     let ps = *world
         .player(crate::ClientId(client))
         .ok_or("player has not spawned")?;
+    let velocity = seated_on(world, client)
+        .and_then(|ride| world.round_script.vehicles.get(&ride))
+        .map_or([0.0; 3], |ride| ride.velocity);
     let angles = [0.0, ps.viewangles[1], 0.0];
     let vehicle = spawn_vehicle(
         world,
@@ -347,6 +537,7 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
         &model,
         Some(Heli {
             owner: Some(client),
+            velocity,
             engine: definition
                 .as_deref()
                 .and_then(|name| world.vehicle_engine(name))
@@ -507,9 +698,12 @@ fn rotated(v: Vec3, angles: [f32; 3]) -> Vec3 {
     axis[0] * v.x + axis[1] * v.y + axis[2] * v.z
 }
 
-fn can_board(world: &World, client: u32) -> Result<(), String> {
+fn can_board(world: &mut World, client: u32) -> Result<(), String> {
     if !alive(world, client) {
         return Err("you must be alive".into());
+    }
+    if seated_on(world, client).is_some() {
+        return Ok(());
     }
     let slot = world
         .round_script
@@ -529,11 +723,16 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
     can_board(world, client)?;
     let (center, _) = physics::bounds(world, vehicle)?;
     let id = crate::ClientId(client);
-    let controls = world
+    let mut controls = world
         .client_meta(id)
         .ok_or("player has disconnected")?
         .controls;
-    let boarded_from = Vec3::from_array(world.player(id).ok_or("player has not spawned")?.origin);
+    let ps = *world.player(id).ok_or("player has not spawned")?;
+    let slot = world.round_script.players.get_mut(&client).unwrap();
+    let ground = std::mem::take(&mut slot.ground_reference);
+    let seat = slot.link.take();
+    let [pitch, yaw, _] = ps.viewangles;
+    links::write_view(world, client, [pitch, yaw, 0.0]);
     let identity = math_iw4::angles_to_axis([0.0; 3]);
     players::link_player(
         world,
@@ -558,24 +757,25 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
     if let Some(ps) = world.player_mut(id) {
         ps.link_flags |= playerstate_iw4::LINK_FLAGS_WEAPON_VIEW_ONLY;
     }
-    let held = &mut world.client_meta_mut(id).controls;
-    held.weapons_disabled = true;
-    held.usability_disabled = true;
-    held.viewmodel_hidden = true;
     let frame = airframe(world, vehicle);
-    let sights = frame.map_or([None; 2], |frame| missiles::sights(world, client, &frame));
-    let slot = world.round_script.players.get_mut(&client).unwrap();
-    slot.pressed_buttons = 0;
-    slot.piloting = Some(Pilot {
+    let mut pilot = Pilot {
         vehicle,
-        boarded_from,
-        weapons_disabled: controls.weapons_disabled,
-        usability_disabled: controls.usability_disabled,
-        viewmodel_hidden: controls.viewmodel_hidden,
-        sights,
+        boarded_from: seat.is_none().then(|| Vec3::from_array(ps.origin)),
+        seat,
+        ground,
+        weapons_disabled: false,
+        usability_disabled: false,
+        viewmodel_hidden: false,
+        sights: frame.map_or([None; 2], |frame| missiles::sights(world, client, &frame)),
         scope: None,
         lased: Vec::new(),
-    });
+    };
+    controls.linked = true;
+    pilot.hide_from_mission(&mut controls);
+    world.client_meta_mut(id).controls = controls;
+    let slot = world.round_script.players.get_mut(&client).unwrap();
+    slot.pressed_buttons = 0;
+    slot.piloting = Some(pilot);
     show_body(world, client, false);
     tell(
         world,
@@ -648,7 +848,7 @@ fn show_body(world: &mut World, client: u32, shown: bool) {
 }
 
 fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
-    let Some(pilot) = world
+    let Some(mut pilot) = world
         .round_script
         .players
         .get_mut(&client)
@@ -660,20 +860,26 @@ fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
     for sight in pilot.sights.into_iter().flatten() {
         hud::destroy(world, sight);
     }
-    if let Some(scope) = pilot.scope {
+    if let Some(scope) = pilot.scope.take() {
         gunner::leave(world, client, scope);
         if let Some(frame) = airframe_mut(world, pilot.vehicle) {
             frame.view = View::Chase;
         }
     }
-    players::unlink_player(world, client);
+    let flown = world
+        .round_script
+        .players
+        .get(&client)
+        .is_some_and(|slot| slot.link.is_none() || in_cockpit(&slot.link, &pilot));
+    if flown {
+        players::unlink_player(world, client);
+    }
     if world.client_meta(id).is_some() {
-        let controls = &mut world.client_meta_mut(id).controls;
-        controls.weapons_disabled = pilot.weapons_disabled;
-        controls.usability_disabled = pilot.usability_disabled;
-        controls.viewmodel_hidden = pilot.viewmodel_hidden;
+        pilot.show_to_mission(&mut world.client_meta_mut(id).controls);
     }
     show_body(world, client, true);
+    let seat = pilot.seat.filter(|_| flown);
+    let seated = resume_seat(world, client, pilot.ground, seat);
     let tick = world.step_request.as_ref().expect("step_request").tick;
     world.push_entity_event(
         tick,
@@ -684,7 +890,7 @@ fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
             ..Default::default()
         },
     );
-    if let Some(spot) = spot {
+    if let Some(spot) = spot.filter(|_| !seated) {
         world.set_origin(id, spot.to_array());
     }
 }
@@ -972,7 +1178,7 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
         back,
         [-4.0; 3],
         [4.0; 3],
-        MASK_PLAYER_SOLID,
+        crate::bullet_collision::MASK_PHYS_WORLD,
         owner(world, id),
     );
     let camera = match inside {

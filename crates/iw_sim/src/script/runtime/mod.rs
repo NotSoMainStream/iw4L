@@ -1924,6 +1924,12 @@ impl RoundScript {
             pending.push(Value::Object(slot.object));
             pending.extend(slot.link.as_ref().map(|link| Value::Object(link.parent)));
             pending.extend(slot.ground_reference.entity.map(Value::Object));
+            pending.extend(
+                slot.piloting
+                    .iter()
+                    .flat_map(|pilot| pilot.mission_entities())
+                    .map(Value::Object),
+            );
             pending.extend(slot.presented.values().flatten().cloned());
         }
         for answers in self.menu_answers.values() {

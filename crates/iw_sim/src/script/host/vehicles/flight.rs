@@ -43,9 +43,8 @@ const FIRE_GUNS: u32 = buttons::ATTACK;
 const FIRE_ROCKETS: u32 = buttons::THROW;
 const FIRING_ARC: f32 = 40.0;
 const PILOT_TAGS: [&str; 3] = ["tag_pilot1", "tag_driver", "tag_pilot"];
-const EYE_FROM_SEAT: Vec3 = Vec3::new(-17.0, 0.0, 21.5);
+const EYE_FROM_SEAT: Vec3 = Vec3::new(-8.0, 0.0, 23.5);
 const GUNSHIP_EYE_FROM_SEAT: Vec3 = Vec3::new(0.0, 0.0, 26.5);
-const BENCH_EYE_RISE: f32 = 6.5;
 const GUN_WEAPONS: [&str; 2] = ["minigun_littlebird_spinnup", "minigun_littlebird"];
 const GUN_MOUNTS: [(&str, &str); 2] = [
     (
@@ -613,11 +612,6 @@ fn remove(world: &mut World, id: u64) {
 fn equip(world: &mut World, id: u64, model: &str) -> Result<Airframe, String> {
     let (origin, angles) = pose(world, id);
     let axis = math_iw4::angles_to_axis(angles).map(Vec3::from_array);
-    let rise = if model.contains("bench") {
-        BENCH_EYE_RISE
-    } else {
-        0.0
-    };
     let local = |at: [f32; 3]| {
         let offset = Vec3::from_array(at) - origin;
         Vec3::from_array(axis.map(|axis| axis.dot(offset)))
@@ -625,7 +619,7 @@ fn equip(world: &mut World, id: u64, model: &str) -> Result<Airframe, String> {
     let rank = helicopter_rank(model);
     let gunship = rank.is_some_and(|rank| HELICOPTER_NAMES[rank] == GUNSHIP);
     let from_seat = match rank {
-        Some(0) => Some(EYE_FROM_SEAT + Vec3::Z * rise),
+        Some(0) => Some(EYE_FROM_SEAT),
         Some(_) if gunship => Some(GUNSHIP_EYE_FROM_SEAT),
         _ => None,
     };

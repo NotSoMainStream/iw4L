@@ -180,7 +180,11 @@ pub(crate) fn ingress_authority(frame: &FrameState, net: &mut NetState) {
     }
 }
 
-pub(crate) fn gather_authority_input(frame: &FrameState, net: &mut NetState) {
+pub(crate) fn gather_authority_input(
+    frame: &FrameState,
+    net: &mut NetState,
+    clock: crate::AuthorityClock,
+) {
     net.pending_connection_faults
         .0
         .extend(net.reliable_hub.overflowed_clients().map(|client| {
@@ -195,7 +199,7 @@ pub(crate) fn gather_authority_input(frame: &FrameState, net: &mut NetState) {
             .map(|client| (client, "ActionQueueOverflow: outcome unknown".to_owned())),
     );
     let mut actions = net.action_inbox.gather();
-    let gathered = net.cmd_inbox.take_for_tick(net.authority_clock.time_ms);
+    let gathered = net.cmd_inbox.take_for_tick(clock.time_ms);
 
     net.client_shot_samples.0.clear();
     for (client, command_time, sample) in gathered.samples {
@@ -237,13 +241,15 @@ pub(crate) fn gather_authority_input(frame: &FrameState, net: &mut NetState) {
 }
 
 pub(crate) fn step_authority(frame: &mut FrameState, net: &mut NetState) {
-    let Some(input) = net.pending_authority_input.0.take() else {
-        return;
+    let stepped = if net.authority_world.is_away() {
+        net.authority_world.land()
+    } else {
+        net.pending_authority_input.0.take().and_then(|input| {
+            net.authority_world
+                .step(sim::Tick(net.authority_clock.tick), input)
+        })
     };
-    let Some(stepped) = net
-        .authority_world
-        .step(sim::Tick(net.authority_clock.tick), input)
-    else {
+    let Some(stepped) = stepped else {
         return;
     };
     let Ok(result) = stepped else {
@@ -265,6 +271,17 @@ pub(crate) fn step_authority(frame: &mut FrameState, net: &mut NetState) {
         return;
     };
     net.pending_step_result.0 = Some(result);
+}
+
+pub(crate) fn depart_authority(net: &mut NetState, clock: crate::AuthorityClock) {
+    let Some(input) = net.pending_authority_input.0.take() else {
+        return;
+    };
+    net.authority_world.depart(
+        sim::Tick(clock.tick),
+        input,
+        net.local_account.as_ref().map(|account| account.id),
+    );
 }
 
 pub(crate) fn publish_server_tick(net: &mut NetState) {

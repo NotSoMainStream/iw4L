@@ -1,7 +1,7 @@
 use async_task::Task;
 use frame::{FrameState, RuntimeRole};
 use futures_lite::future;
-use net::{AUTHORITY_MS, NetState, look_angles_from_degrees};
+use net::{AUTHORITY_MS, AuthorityClock, NetState, look_angles_from_degrees};
 use sim::{ClientAction, ClientLifecycle, SimWorld, Tick};
 
 use crate::brain::BrainContext;
@@ -80,12 +80,18 @@ pub fn pre_update_boot_and_tp(frame: &FrameState, net: &mut NetState, bots: &mut
     apply_bot_tp(net, bots);
 }
 
-pub fn fixed_think(frame: &FrameState, net: &mut NetState, bots: &mut BotsState) {
-    if !net::authority_should_tick(frame, net) || !frame.in_match() {
+pub fn fixed_think(
+    frame: &FrameState,
+    net: &mut NetState,
+    bots: &mut BotsState,
+    clock: AuthorityClock,
+) {
+    if !net::authority_should_tick(frame, net) || !frame.in_match() || net.authority_world.is_away()
+    {
         return;
     }
     evict_bots_claiming_local_client(&mut bots.roster, net.local_present_client.0);
-    think_bots(net, bots);
+    think_bots(net, bots, clock);
 }
 
 fn fill_bots_from_rules(frame: &FrameState, net: &NetState, bots: &mut BotsState) {
@@ -168,6 +174,9 @@ fn evict_bots_claiming_local_client(roster: &mut BotRoster, local: sim::ClientId
 }
 
 fn boot_bots(frame: &FrameState, net: &mut NetState, bots: &mut BotsState) {
+    if bots.roster.bots.iter().all(|bot| bot.joined) {
+        return;
+    }
     let Some(world) = net.authority_world.as_mut() else {
         return;
     };
@@ -337,7 +346,7 @@ fn apply_bot_tp(net: &mut NetState, bots: &mut BotsState) {
     }
 }
 
-fn think_bots(net: &mut NetState, bots: &mut BotsState) {
+fn think_bots(net: &mut NetState, bots: &mut BotsState, clock: AuthorityClock) {
     for bot in &bots.roster.bots {
         net.reliable_hub.ack_all(bot.id);
     }
@@ -349,14 +358,12 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
         return;
     };
 
-    let snapshot = world
-        .0
-        .snapshot(Tick(net.authority_clock.tick.saturating_sub(1)));
+    let snapshot = world.0.snapshot(Tick(clock.tick.saturating_sub(1)));
     let fires = bots.fire_queue.drain();
     let mut budget = TraceBudget::new(TRACE_QUOTA);
     let mut astar = ASTAR_QUOTA;
     let count = bots.roster.bots.len();
-    let start = (net.authority_clock.tick as usize / 2) % count.max(1);
+    let start = (clock.tick as usize / 2) % count.max(1);
     let seed = bots.roster.seed;
     let locked_class = bots.roster.locked_class.clone();
     let telemetry_active = bots.telemetry.is_active();
@@ -375,8 +382,8 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
         if meta.lifecycle != ClientLifecycle::Alive {
             if let Some(row) = score_row {
                 bots.telemetry.record_scoreboard_delta(
-                    net.authority_clock.tick,
-                    net.authority_clock.time_ms,
+                    clock.tick,
+                    clock.time_ms,
                     bot.id,
                     &bot.name,
                     &bot.brain_id,
@@ -418,7 +425,7 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
                 continue;
             };
             playerstate_iw4::UserCmd {
-                server_time: net.authority_clock.time_ms,
+                server_time: clock.time_ms,
                 angles: look_angles_from_degrees(std::array::from_fn(|axis| {
                     ps.viewangles[axis] - ps.delta_angles[axis]
                 })),
@@ -444,14 +451,14 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
                 dt_ms: AUTHORITY_MS,
             };
             let mut cmd = brain.think(&mut ctx);
-            cmd.server_time = net.authority_clock.time_ms;
+            cmd.server_time = clock.time_ms;
             if telemetry_active {
                 let think_us = started.elapsed().as_micros() as u64;
                 let traces_used = traces_before.saturating_sub(budget.remaining);
                 let astar_used = astar_before.saturating_sub(astar);
                 bots.telemetry.record_tick(
-                    net.authority_clock.tick,
-                    net.authority_clock.time_ms,
+                    clock.tick,
+                    clock.time_ms,
                     bot.id,
                     &bot.name,
                     &bot.brain_id,
@@ -484,6 +491,9 @@ fn prepare_navigation(
     bots: &mut BotsState,
     load: Option<&assets::LoadRuntime>,
 ) {
+    if net.authority_world.is_away() {
+        return;
+    }
     frame.bot_navigation_ready.0 = frame::WorldReadiness::new(frame::ReadinessState::Pending);
     if !matches!(frame.role, RuntimeRole::Listen | RuntimeRole::Dedicated) {
         frame.bot_navigation_ready.0.state = frame::ReadinessState::Ready;

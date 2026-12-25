@@ -466,6 +466,12 @@ pub fn arm_listen_prediction(frame: &FrameState, net: &mut NetState) {
     if !matches!(frame.role, RuntimeRole::Listen | RuntimeRole::Client) {
         return;
     }
+    if net.authority_world.is_away()
+        && net.client_prediction.0.is_armed()
+        && net.client_collision.0.has_world_clip()
+    {
+        return;
+    }
     let Some(authority) = net.authority_world.as_ref() else {
         return;
     };

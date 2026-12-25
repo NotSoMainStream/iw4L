@@ -958,6 +958,9 @@ fn relay_hello(
 
 pub fn arm_master_bridge(frame: &FrameState, net: &mut crate::NetState) {
     if let Some(bridge) = net.master_bridge.as_ref() {
+        if net.udp_authority_hub.is_some() && net.udp_client_link.is_some() {
+            return;
+        }
         let Some(hello) = relay_hello(
             net.authority_world.as_ref(),
             &net.client_level,

@@ -79,9 +79,7 @@ pub(crate) fn save(
         return;
     };
     let snapshot = if frame.role == frame::RuntimeRole::Listen {
-        net.authority_world
-            .as_ref()
-            .and_then(|authority| authority.0.persistent_data().snapshot(account.id))
+        net.authority_world.account(account.id)
     } else {
         account.snapshot.clone()
     };
@@ -93,12 +91,8 @@ pub(crate) fn save(
         persistence.retry_at = None;
         persistence.last_error = None;
         net.account_save_receipt.0 = Some(snapshot.clone());
-        if frame.role == frame::RuntimeRole::Listen
-            && let Some(authority) = net.authority_world.as_mut()
-        {
-            authority
-                .0
-                .persistent_data_mut()
+        if frame.role == frame::RuntimeRole::Listen {
+            net.authority_world
                 .acknowledge_saved(account.id, snapshot.revision);
         }
         return;
@@ -119,12 +113,8 @@ pub(crate) fn save(
         Ok(()) => {
             persistence.retry_at = None;
             persistence.last_error = None;
-            if frame.role == frame::RuntimeRole::Listen
-                && let Some(authority) = net.authority_world.as_mut()
-            {
-                authority
-                    .0
-                    .persistent_data_mut()
+            if frame.role == frame::RuntimeRole::Listen {
+                net.authority_world
                     .acknowledge_saved(account.id, snapshot.revision);
             }
             net.account_save_receipt.0 = Some(snapshot.clone());

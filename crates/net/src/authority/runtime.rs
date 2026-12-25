@@ -95,10 +95,7 @@ impl AuthorityLoadHold {
 pub fn authority_should_tick(frame: &FrameState, net: &NetState) -> bool {
     frame.role.runs_authority()
         && frame::visual_golden::tick_limit().is_none_or(|limit| net.authority_clock.tick < limit)
-        && net
-            .authority_world
-            .as_ref()
-            .is_some_and(|world| world.0.clip_brush_count() > 0)
+        && net.authority_world.has_playable_world()
         && !net.authority_load_hold.0
 }
 
@@ -240,21 +237,21 @@ pub(crate) fn gather_authority_input(frame: &FrameState, net: &mut NetState) {
 }
 
 pub(crate) fn step_authority(frame: &mut FrameState, net: &mut NetState) {
-    let Some(world) = net.authority_world.as_mut() else {
-        return;
-    };
     let Some(input) = net.pending_authority_input.0.take() else {
         return;
     };
-
-    let stepped = sim::try_step(
-        &mut world.0,
-        sim::Tick(net.authority_clock.tick),
-        &input,
-        crate::AUTHORITY_MS,
-    );
+    let Some(stepped) = net
+        .authority_world
+        .step(sim::Tick(net.authority_clock.tick), input)
+    else {
+        return;
+    };
     let Ok(result) = stepped else {
-        if let Some(fault) = world.0.take_script_fault() {
+        if let Some(fault) = net
+            .authority_world
+            .as_mut()
+            .and_then(|world| world.0.take_script_fault())
+        {
             perf::instant!("gsc_terminal_fault", "iw4l.sim",
                 "module" => fault.location.module.as_str(), "function" => fault.location.function.as_str(),
                 "fault" => fault.message.as_str());

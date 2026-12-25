@@ -1259,7 +1259,7 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
     let has_world = &d.frame.lifecycle;
     let ambient_booted = &d.audio.map_ambient_booted;
     let presented = &d.net.presented;
-    let authority = d.net.authority_world.as_ref();
+    let authority = || d.net.authority_world.as_ref();
     let clock = &d.net.authority_clock;
     let adopted = &d.net.last_adopted;
     let client_clock = &d.net.client_clock;
@@ -1330,11 +1330,11 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 "presented move target",
             ),
             WaitKind::Playing => (
-                authority.is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
+                authority().is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
                 "match Playing",
             ),
             WaitKind::MatchEnd => (
-                authority.is_some_and(|world| {
+                authority().is_some_and(|world| {
                     matches!(
                         world.0.phase(),
                         sim::MatchPhase::Intermission | sim::MatchPhase::PostGame
@@ -1343,7 +1343,7 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 "match ended",
             ),
             WaitKind::Alive(client, life) => (
-                authority
+                authority()
                     .and_then(|world| world.0.client_meta(*client))
                     .is_some_and(|meta| {
                         meta.lifecycle == sim::ClientLifecycle::Alive && meta.life_sequence != *life
@@ -1451,7 +1451,8 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             let rss = asset_transport::process_resident_bytes()
                 .map(|bytes| format!(" rss_mib={}", bytes >> 20))
                 .unwrap_or(String::new());
-            let facts = mark_match_facts(authority, clock, presented, local, adopted, client_clock);
+            let facts =
+                mark_match_facts(authority(), clock, presented, local, adopted, client_clock);
             let line = format!(
                 "benchmark-mark: pid={} seq={} ns={ns} label={label}{rss}{facts}",
                 std::process::id(),

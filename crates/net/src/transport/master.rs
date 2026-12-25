@@ -1457,16 +1457,10 @@ fn apply_master_lifecycle(net: &mut crate::NetState) {
     {
         let occupied: Vec<_> = net
             .authority_world
-            .as_ref()
-            .map(|authority| {
-                authority
-                    .0
-                    .clients_scoreboard()
-                    .into_iter()
-                    .map(|(client, _)| client.0)
-                    .collect()
-            })
-            .unwrap_or_else(Vec::new);
+            .clients()
+            .into_iter()
+            .map(|client| client.0)
+            .collect();
         hub.reconcile_relay_membership(state.members(), state.identity().member_id, &occupied);
     }
     for fact in bridge.drain_facts() {

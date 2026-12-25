@@ -56,10 +56,7 @@ impl ProfilePersistence {
             return;
         }
         let profile = &mut session.local_player_profile;
-        if let Some(current) = net
-            .authority_world
-            .as_ref()
-            .map(|authority| authority.0.local_player_profile())
+        if let Some(current) = net.authority_world.local_player_profile()
             && *profile != current
         {
             *profile = current;

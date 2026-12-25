@@ -1515,6 +1515,7 @@ fn execute_camera_products(
     let composition_digest = content_digest([
         static_digest,
         retained.brushes.membership_revision,
+        retained.picked.membership_revision,
         xmodel_lane.membership_revision,
         fx_lane.membership_revision,
     ]);
@@ -1533,6 +1534,7 @@ fn execute_camera_products(
     let previous = &published.banks[published.published];
     let payload = [
         retained.brushes.payload_revision,
+        retained.picked.payload_revision,
         xmodel_lane.payload_revision,
         fx_lane.payload_revision,
     ];
@@ -1636,14 +1638,14 @@ fn execute_camera_products(
         distortion.begin_fill(COLOUR_MISSING);
         merge_draw_lanes(
             &mut colour.ordered_draws,
-            std::iter::empty(),
+            retained.picked.colour.iter(),
             &retained.brushes.colour,
             &xmodel_lane.colour,
             &fx_lane.colour,
         );
         merge_draw_lanes(
             &mut emissive.ordered_draws,
-            std::iter::empty(),
+            retained.picked.emissive.iter(),
             &retained.brushes.emissive,
             &xmodel_lane.emissive,
             &fx_lane.emissive,
@@ -1786,6 +1788,7 @@ pub fn publish_frame_products(
     let bank = Arc::get_mut(&mut frame.banks[frame.write]).expect("unique write bank");
     bank.camera_payload_revision = [
         retained.brushes.payload_revision,
+        retained.picked.payload_revision,
         frontend.xmodel_draw_lane.payload_revision,
         frontend.fx_draw_lane.payload_revision,
     ];

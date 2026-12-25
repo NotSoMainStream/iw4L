@@ -375,7 +375,7 @@ fn drive_native_views(
                                 shared_encoder.take(),
                             );
                             draw.record(shared, entity, frame_view, &mut context, gpu);
-                            shared_encoder = context.into_encoder();
+                            shared_encoder = context.into_encoder(&mut state.commands);
                         }
                     }
                 }

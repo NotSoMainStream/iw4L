@@ -429,7 +429,7 @@ impl SkinGpu {
         }
         queue.write_buffer(&ring.buffer, page_offset, &self.instance_rows);
         // Command buffers own the referenced pages through GPU execution.
-        pending.push_buffer(encoder.finish());
+        pending.finish_encoder(encoder);
         self.last_dispatch = Some((output.clone(), vertex_count, jobs_hash, skinned));
         Ok(skinned)
     }

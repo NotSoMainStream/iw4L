@@ -1,10 +1,11 @@
 //! Native frame command ownership. The producer supplies the explicit order
 //! in which encoders and pre-finished buffers must reach the queue.
+use std::sync::mpsc::{Receiver, sync_channel};
 use wgpu::{CommandBuffer, CommandEncoder, Queue, SubmissionIndex};
 
 enum Pending {
     Encoder(CommandEncoder),
-    Buffer(CommandBuffer),
+    Finishing(Receiver<CommandBuffer>),
 }
 
 #[derive(Default)]
@@ -17,8 +18,17 @@ impl CommandBatch {
         self.pending.push(Pending::Encoder(encoder));
     }
 
-    pub fn push_buffer(&mut self, buffer: CommandBuffer) {
-        self.pending.push(Pending::Buffer(buffer));
+    /// Finish on the frame workers while the caller records the next encoder.
+    pub fn finish_encoder(&mut self, encoder: CommandEncoder) {
+        let (done, finished) = sync_channel(1);
+        frame::workers::compute_pool().spawn(move || {
+            let _ = done.send(encoder.finish());
+        });
+        self.pending.push(Pending::Finishing(finished));
+    }
+
+    pub fn append(&mut self, other: &mut Self) {
+        self.pending.append(&mut other.pending);
     }
 
     pub fn len(&self) -> usize {
@@ -30,11 +40,11 @@ impl CommandBatch {
     }
 
     /// Finish in append order, retaining the vector's capacity for later
-    /// frames. A pre-finished buffer is interleaved without re-encoding.
+    /// frames. Encoders finishing on a worker keep their place in the order.
     pub fn drain(&mut self) -> impl Iterator<Item = CommandBuffer> + '_ {
         self.pending.drain(..).map(|pending| match pending {
             Pending::Encoder(encoder) => encoder.finish(),
-            Pending::Buffer(buffer) => buffer,
+            Pending::Finishing(finished) => finished.recv().expect("command encoder worker"),
         })
     }
 

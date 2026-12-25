@@ -579,8 +579,13 @@ pub async fn load_prepared_match_with_atlas(
         models.remap_walk_materials(&linked);
         world.map_xmodel_scene_assets.absorb_captured(models);
     }
-    if multiplayer.is_none() && profile == asset_core::RuntimeProfile::Campaign {
-        super::cockpits::fit(&mut world.map_xmodel_scene_assets, &mut global);
+    if multiplayer.is_none() {
+        for models in common_scene_models
+            .iter_mut()
+            .chain([&mut world.map_xmodel_scene_assets])
+        {
+            super::cockpits::fit(models, &mut global);
+        }
     }
     let atlas_worlds = match atlas_worlds::absorb_atlas_worlds(
         &mut world,

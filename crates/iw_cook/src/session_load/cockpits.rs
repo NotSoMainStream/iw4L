@@ -29,7 +29,11 @@ struct Pilot {
 
 const HELICOPTERS: [Helicopter; 2] = [
     Helicopter {
-        models: &["vehicle_little_bird_armed", "vehicle_little_bird_bench"],
+        models: &[
+            "vehicle_little_bird_armed",
+            "vehicle_little_bird_bench",
+            "vehicle_little_bird_bench_afghan",
+        ],
         body: "little_bird_body",
         name: "little_bird_cockpit",
         packed: include_bytes!("../../assets/little_bird_cockpit.z"),
@@ -42,7 +46,7 @@ const HELICOPTERS: [Helicopter; 2] = [
         pilot: None,
     },
     Helicopter {
-        models: &["vehicle_apache_mp"],
+        models: &["vehicle_apache_mp", "vehicle_apache"],
         body: "vehicle_apache",
         name: "apache_cockpit",
         packed: include_bytes!("../../assets/apache_cockpit.z"),

@@ -23,6 +23,7 @@ pub use asset_world::WorldDrawPolicy;
 mod atlas_worlds;
 mod characters;
 mod lent_helicopter;
+mod little_bird_cockpit;
 mod multiplayer;
 mod region;
 pub use atlas_worlds::AtlasLoad;

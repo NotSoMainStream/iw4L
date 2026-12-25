@@ -2513,6 +2513,7 @@ dependencies = [
  "movement_iw4",
  "perf",
  "playerstate_iw4",
+ "rayon",
  "serde",
  "sha2",
  "weapon_iw4",

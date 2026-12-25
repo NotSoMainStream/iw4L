@@ -262,6 +262,17 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     actors.sort_unstable();
     {
         let mut eyes = perception::EyeBatch::default();
+        let mut pairs = Vec::new();
+        for &(_, id) in &actors {
+            if picks_by_sight(world, id) {
+                pairs.extend(
+                    candidates(world, id)
+                        .into_iter()
+                        .map(|(target, _)| (id, target)),
+                );
+            }
+        }
+        eyes.look_ahead(world, &pairs);
         for (_, id) in actors {
             select_settled(world, id, now, &mut eyes)?;
         }
@@ -277,6 +288,52 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         transition(world, id, now);
     }
     Ok(())
+}
+
+fn candidates(world: &mut World, id: u64) -> Vec<(u64, i32)> {
+    let runtime = &world.round_script;
+    let (team, group) = {
+        let sentient = &runtime.sentients[&id];
+        (sentient.team, sentient.threat_group)
+    };
+    let mut found = Vec::new();
+    for (&target, target_state) in &runtime.sentients {
+        let hostile = matches!(team, 1..=3)
+            && matches!(target_state.team, 1..=3)
+            && team != target_state.team;
+        if target == id
+            || !hostile
+            || target_state.ignore_me != 0
+            || !runtime.can_receive_call(&target)
+            || runtime
+                .actors
+                .get(&target)
+                .is_some_and(|actor| !actor.alive || actor.delayed_death)
+        {
+            continue;
+        }
+        // Bias rows belong to the candidate, columns to the observing actor.
+        let bias = runtime.threat_groups.bias(target_state.threat_group, group);
+        if bias != super::super::sentients::IGNORE_GROUP_BIAS {
+            found.push((target, bias));
+        }
+    }
+    found.retain(|&(target, _)| {
+        match super::super::players::entity_field(world, target, "health") {
+            Value::Int(health) => health > 0,
+            Value::Float(health) => health > 0.0,
+            _ => false,
+        }
+    });
+    found
+}
+
+fn picks_by_sight(world: &World, id: u64) -> bool {
+    let runtime = &world.round_script;
+    runtime.sentients[&id].ignore_all == 0
+        && !runtime.actors[&id].entity_target.is_some_and(|target| {
+            target.priority == 1.0 && runtime.can_receive_call(&target.entity)
+        })
 }
 
 fn select_settled(
@@ -302,52 +359,14 @@ fn select_settled(
         set_enemy(world, id, Some(target.entity));
         return Ok(());
     }
-    let (team, group, sight_range, candidates) = {
-        let runtime = &world.round_script;
-        let sentient = &runtime.sentients[&id];
-        (
-            sentient.team,
-            sentient.threat_group,
-            runtime.actors[&id].sight.maximum_distance(),
-            runtime.sentients.keys().copied().collect::<Vec<_>>(),
-        )
-    };
+    let sight_range = world.round_script.actors[&id].sight.maximum_distance();
     let Value::Vector(origin) = super::super::players::entity_field(world, id, "origin") else {
         return Err("actor has no position for threat selection".into());
     };
     let current = enemy(world, id);
     let mut best = scripted.map(|target| (target.entity, target.priority, true));
     let mut threatening = false;
-    for target in candidates {
-        let runtime = &world.round_script;
-        let target_state = &runtime.sentients[&target];
-        let hostile = matches!(team, 1..=3)
-            && matches!(target_state.team, 1..=3)
-            && team != target_state.team;
-        if target == id
-            || !hostile
-            || !runtime.can_receive_call(&target)
-            || runtime
-                .actors
-                .get(&target)
-                .is_some_and(|actor| !actor.alive || actor.delayed_death)
-        {
-            continue;
-        }
-        // Bias rows belong to the candidate, columns to the observing actor.
-        let bias = runtime.threat_groups.bias(target_state.threat_group, group);
-        if bias == super::super::sentients::IGNORE_GROUP_BIAS {
-            continue;
-        }
-        let health = super::super::players::entity_field(world, target, "health");
-        if !matches!(health, Value::Int(n) if n > 0)
-            && !matches!(health, Value::Float(n) if n > 0.0)
-        {
-            continue;
-        }
-        if world.round_script.sentients[&target].ignore_me != 0 {
-            continue;
-        }
+    for (target, bias) in candidates(world, id) {
         let attackable = world.round_script.actors[&id]
             .sentient_info
             .get(&target)

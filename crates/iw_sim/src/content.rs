@@ -443,8 +443,7 @@ fn hash_script_models(h: &mut Digest, script_models: &[crate::EntityCollisionCap
                 }
             }
             let bones = dobj
-                .current_collision
-                .as_ref()
+                .collision()
                 .map_or(&[][..], |geometry| geometry.bones.as_slice());
             h.u32(bones.len() as u32);
             for bone in bones {

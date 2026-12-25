@@ -69,6 +69,7 @@ mod snapshot;
 mod sound_alias_cs;
 pub mod spawn;
 mod step;
+mod trace_geometry;
 mod world;
 pub mod world_objects;
 

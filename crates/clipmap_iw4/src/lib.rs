@@ -60,6 +60,10 @@ pub trait BrushView {
     fn glass_encoded(&self) -> u16 {
         0
     }
+
+    fn bounds(&self) -> &trace::BrushBounds {
+        &trace::BrushBounds::UNBOUNDED
+    }
 }
 
 impl BrushView for BrushRef<'_> {

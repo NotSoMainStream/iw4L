@@ -207,8 +207,19 @@ pub fn trace_through_mesh_into(mesh: &ClipMeshRef<'_>, ext: &TraceExtents, best:
     ];
     let delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
 
+    let position_test = delta == [0.0; 3];
     let cull_half = match ext.shape {
-        crate::trace::TraceShape::Capsule => [cap.radius + cap.offset_z + SURFACE_CLIP_EPSILON; 3],
+        crate::trace::TraceShape::Capsule => {
+            let height = cap.radius + cap.offset_z + SURFACE_CLIP_EPSILON;
+            // A sweep may stop short of a triangle its own width does not
+            // reach; standing still, only the capsule itself counts.
+            let width = if position_test {
+                cap.radius + SURFACE_CLIP_EPSILON
+            } else {
+                height
+            };
+            [width, width, height]
+        }
         crate::trace::TraceShape::Box { half_size, axes } => core::array::from_fn(|i| {
             (0..3).map(|j| half_size[j] * axes[j][i].abs()).sum::<f32>() + SURFACE_CLIP_EPSILON
         }),
@@ -225,7 +236,6 @@ pub fn trace_through_mesh_into(mesh: &ClipMeshRef<'_>, ext: &TraceExtents, best:
         cull_maxs,
         mask: ext.mask,
     };
-    let position_test = delta == [0.0; 3];
     let trace_borders = matches!(ext.shape, crate::trace::TraceShape::Capsule)
         && (delta[0] != 0.0 || delta[1] != 0.0)
         && cap.offset_z != 0.0;

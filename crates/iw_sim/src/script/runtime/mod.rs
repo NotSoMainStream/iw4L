@@ -129,6 +129,7 @@ fn frame(
         stack_base,
         receiver,
         locals,
+        has_endon: false,
     }
 }
 
@@ -1227,6 +1228,7 @@ fn instruction(
             let name = event_name(pop(thread)?)?;
             let receiver = event_receiver(pop(thread)?)?;
             let frame = thread.frames.len() - 1;
+            thread.frames[frame].has_endon = true;
             world.round_script.vm.waiters.push(Waiter {
                 receiver,
                 name,
@@ -1238,10 +1240,12 @@ fn instruction(
             let value = pop(thread)?;
             let depth = thread.frames.len() - 1;
             let serial = thread.serial;
-            world.round_script.vm.waiters.retain(|w| {
-                w.thread != serial
-                    || !matches!(w.kind, WaiterKind::Endon { frame } if frame >= depth)
-            });
+            if depth == 0 || thread.frames[depth].has_endon {
+                world.round_script.vm.waiters.retain(|w| {
+                    w.thread != serial
+                        || !matches!(w.kind, WaiterKind::Endon { frame } if frame >= depth)
+                });
+            }
             let frame = thread
                 .frames
                 .pop()

@@ -1,4 +1,4 @@
-use crate::trace::{Trace, trace_shape_into};
+use crate::trace::{BrushBounds, Trace, trace_shape_into};
 use alloc::vec::Vec;
 
 use crate::{
@@ -105,10 +105,11 @@ pub fn trace_leaf_brushes_into<B: BrushView>(
     let Some(ids) = map.leafbrushes.get(first..last) else {
         return;
     };
+    let sweep = BrushBounds::of_sweep(ext);
     let selected = ids
         .iter()
         .filter_map(|&id| map.brushes.get(id as usize))
-        .filter(|b| crate::brush_glass_allowed(*b, glass_is_solid))
+        .filter(|b| b.bounds().meets(&sweep) && crate::brush_glass_allowed(*b, glass_is_solid))
         .map(|b| crate::brush_ref(b));
     let _ = trace_shape_into(
         selected, ext.start, ext.end, ext.mins, ext.maxs, ext.mask, ext.shape, best,

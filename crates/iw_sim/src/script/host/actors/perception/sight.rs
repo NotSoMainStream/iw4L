@@ -1,4 +1,6 @@
 use super::*;
+use rayon::prelude::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MASK_SIGHT: u32 = 0x0280_d803;
 const MASK_SIGHT_NEAR: u32 = 0x0280_d801;
@@ -8,14 +10,125 @@ type EyePose = ([f32; 3], [f32; 3]);
 /// Valid only while the caller keeps the settled scene and actor poses fixed.
 /// Never retained across script execution, movement, or animation updates.
 #[derive(Default)]
-pub(in super::super) struct EyeBatch(std::collections::BTreeMap<u64, Result<EyePose, String>>);
+pub(in super::super) struct EyeBatch {
+    eyes: BTreeMap<u64, Result<EyePose, String>>,
+    lines: BTreeMap<(u64, u64), (Line, bool)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Line {
+    from: [f32; 3],
+    to: [f32; 3],
+}
 
 impl EyeBatch {
     fn eye(&mut self, world: &mut World, id: u64) -> Result<EyePose, String> {
-        self.0
+        self.eyes
             .entry(id)
             .or_insert_with(|| eye_settled(world, id))
             .clone()
+    }
+
+    pub(in super::super) fn look_ahead(&mut self, world: &mut World, pairs: &[(u64, u64)]) {
+        let mut asked = BTreeSet::new();
+        let (first, reverse): (Vec<_>, Vec<_>) = pairs.iter().partition(|&&(id, target)| {
+            asked.insert((id, target));
+            !asked.contains(&(target, id))
+        });
+        self.trace_lines(world, first);
+        let blocked = reverse
+            .into_iter()
+            .filter(|&(id, target)| !matches!(self.lines.get(&(target, id)), Some((_, true))))
+            .collect();
+        self.trace_lines(world, blocked);
+    }
+
+    fn trace_lines(&mut self, world: &mut World, pairs: Vec<(u64, u64)>) {
+        let now = super::super::super::players::now_ms(world) as i32;
+        let mut lines = Vec::with_capacity(pairs.len());
+        for (id, target) in pairs {
+            if is_vehicle(world, target) {
+                continue;
+            }
+            if let (Ok((from, forward)), Ok((to, _))) =
+                (self.eye(world, id), self.eye(world, target))
+                && in_range(
+                    from,
+                    to,
+                    forward,
+                    fov(world, id, target, now).0,
+                    sight_limit(world, id, target),
+                )
+            {
+                lines.push(((id, target), Line { from, to }));
+            }
+        }
+        let scene: &World = world;
+        self.lines.par_extend(
+            lines
+                .into_par_iter()
+                .map(|(pair, line)| (pair, (line, is_clear(scene, pair, line)))),
+        );
+    }
+
+    fn traced(&self, pair: (u64, u64), line: Line) -> Option<bool> {
+        self.lines
+            .get(&pair)
+            .filter(|(traced, _)| *traced == line)
+            .map(|&(_, clear)| clear)
+    }
+}
+
+fn is_vehicle(world: &World, id: u64) -> bool {
+    world.round_script.entities[&id].kind == super::super::super::entities::EntityKind::Vehicle
+}
+
+fn sight_limit(world: &World, id: u64, target: u64) -> f32 {
+    let runtime = &world.round_script;
+    let source_limit = runtime.actors[&id].sight.max_distance_sq;
+    runtime.sentients.get(&target).map_or(source_limit, |s| {
+        source_limit.min(s.max_visible_dist * s.max_visible_dist)
+    })
+}
+
+fn is_clear(world: &World, (id, target): (u64, u64), Line { from, to }: Line) -> bool {
+    let distance = world
+        .match_script
+        .dvars
+        .get("ai_foliageseethroughdist")
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(128.);
+    let clear = |start, end, tracemask| {
+        let hit = super::super::super::trace::capsule_settled(
+            world,
+            movement_iw4::GroundTraceInput {
+                start,
+                end,
+                mins: [0.; 3],
+                maxs: [0.; 3],
+                tracemask,
+            },
+            &[id, target],
+        );
+        hit.fraction == 1. && hit.startsolid == 0 && hit.allsolid == 0
+    };
+    let delta: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+    let length_sq = delta.iter().map(|v| v * v).sum::<f32>();
+    if world.round_script.actors[&id].sight.ignore_close_foliage {
+        let length = length_sq.sqrt();
+        let near = if length > 0. {
+            std::array::from_fn(|i| from[i] + delta[i] * (distance / length))
+        } else {
+            from
+        };
+        clear(near, to, MASK_SIGHT) && clear(from, near, MASK_SIGHT_NEAR)
+    } else {
+        let mask = if length_sq >= distance * distance {
+            MASK_SIGHT
+        } else {
+            MASK_SIGHT_NEAR
+        };
+        clear(from, to, mask)
     }
 }
 
@@ -343,12 +456,12 @@ fn can_see_internal(
             runtime.actors.contains_key(&target),
         )
     };
-    let vehicle = world.round_script.entities[&target].kind
-        == super::super::super::entities::EntityKind::Vehicle;
+    let vehicle = is_vehicle(world, target);
     if eyes.is_none() {
         super::super::super::presence::settle_collision(world);
     }
-    let ((from, forward), (to, reverse_forward)) = match eyes {
+    let mut eyes = eyes;
+    let ((from, forward), (to, reverse_forward)) = match &mut eyes {
         Some(eyes) => {
             let source = eyes.eye(world, id)?;
             let destination = if vehicle {
@@ -374,61 +487,13 @@ fn can_see_internal(
             (source, destination)
         }
     };
-    let maximum = {
-        let runtime = &world.round_script;
-        let source_limit = runtime.actors[&id].sight.max_distance_sq;
-        runtime.sentients.get(&target).map_or(source_limit, |s| {
-            source_limit.min(s.max_visible_dist * s.max_visible_dist)
-        })
-    };
+    let maximum = sight_limit(world, id, target);
     let (cosine, _) = fov(world, id, target, now);
-    let mut visible = in_range(from, to, forward, cosine, maximum);
-    if visible {
-        let ignore_close = world.round_script.actors[&id].sight.ignore_close_foliage;
-        let distance = world
-            .match_script
-            .dvars
-            .get("ai_foliageseethroughdist")
-            .and_then(|v| v.parse::<f32>().ok())
-            .unwrap_or(128.);
-        let clear = |world: &mut World, start, end, mask| {
-            let hit = super::super::super::trace::capsule_settled(
-                world,
-                movement_iw4::GroundTraceInput {
-                    start,
-                    end,
-                    mins: [0.; 3],
-                    maxs: [0.; 3],
-                    tracemask: mask,
-                },
-                &[id, target],
-            );
-            hit.fraction == 1. && hit.startsolid == 0 && hit.allsolid == 0
-        };
-        let delta: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
-        let length_sq = delta.iter().map(|v| v * v).sum::<f32>();
-        if ignore_close {
-            let length = length_sq.sqrt();
-            let near = if length > 0. {
-                std::array::from_fn(|i| from[i] + delta[i] * (distance / length))
-            } else {
-                from
-            };
-            visible =
-                clear(world, near, to, MASK_SIGHT) && clear(world, from, near, MASK_SIGHT_NEAR);
-        } else {
-            visible = clear(
-                world,
-                from,
-                to,
-                if length_sq >= distance * distance {
-                    MASK_SIGHT
-                } else {
-                    MASK_SIGHT_NEAR
-                },
-            );
-        }
-    }
+    let line = Line { from, to };
+    let visible = in_range(from, to, forward, cosine, maximum)
+        && eyes
+            .and_then(|eyes| eyes.traced((id, target), line))
+            .unwrap_or_else(|| is_clear(world, (id, target), line));
     if is_sentient {
         update_cache(world, id, target, visible, now)?;
     }

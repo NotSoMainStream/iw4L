@@ -1690,6 +1690,7 @@ pub fn sim_clip_map(
             contents: brush.contents,
             plane_surface_flags: brush.plane_surface_flags.clone(),
             glass_encoded: brush.glass_encoded,
+            bounds: clipmap_iw4::trace::BrushBounds::of_planes(&brush.planes),
         })
         .collect();
     let bsp = sim::SimClipBsp {
@@ -1969,7 +1970,7 @@ fn install_match_collision(
         .entity_collision_capabilities()
         .iter()
         .filter_map(|capabilities| capabilities.dobj.as_ref())
-        .filter_map(|state| state.current_collision.as_ref())
+        .filter_map(|state| state.collision())
         .map(|geometry| geometry.bones.len())
         .sum::<usize>();
     diag::info!(

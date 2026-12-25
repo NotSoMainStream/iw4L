@@ -77,6 +77,14 @@ fn guide(
     Ok(Value::Undefined)
 }
 
+pub(crate) fn aim_at(world: &mut World, missile: &Value, point: &Value) -> Result<Value, String> {
+    let point = vector(std::slice::from_ref(point), 0)?;
+    guide(world, missile, |g| {
+        g.target = Some(crate::MissileTarget::Point(point));
+        g.passed = false;
+    })
+}
+
 fn create_attractor(
     world: &mut World,
     attracts: bool,
@@ -142,11 +150,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             })
         },
         Method, "missile_settargetpos" => |world, receiver, args| {
-            let point = vector(args, 0)?;
-            guide(world, receiver, |g| {
-                g.target = Some(crate::MissileTarget::Point(point));
-                g.passed = false;
-            })
+            aim_at(world, receiver, arg(args, 0)?)
         },
         Method, "missile_cleartarget" => |world, receiver, _| {
             guide(world, receiver, |g| g.target = None)

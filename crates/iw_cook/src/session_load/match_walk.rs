@@ -265,12 +265,12 @@ pub async fn load_prepared_match_with_atlas(
             "Campaign worlds cannot be composed as multiplayer atlas regions".into(),
         );
     }
-    let lent_helicopter = if multiplayer.is_none()
+    let lent_helicopters = if multiplayer.is_none()
         && let Ok(map) = &opened_map
     {
         super::lent_helicopter::start(map.family(), profile, &zone_name)
     } else {
-        None
+        Vec::new()
     };
     let mut donor_report = Vec::new();
     let key = CommonKey::for_match(
@@ -514,23 +514,20 @@ pub async fn load_prepared_match_with_atlas(
         projectile_meshes.absorb(weapon_assets.projectiles);
         common_tracers.absorb_definitions(weapon_assets.tracers);
     }
-    let lent_helicopter = match lent_helicopter {
-        Some(task) => task.await,
-        None => None,
-    };
-    let (lent_models, lent_effects, lent_sound) = match lent_helicopter {
-        Some(lent) => {
-            weapons.overlay_authored(lent.weapons.weapons);
-            projectile_meshes.absorb(lent.weapons.projectiles);
-            common_tracers.absorb_definitions(lent.weapons.tracers);
-            (
-                Some((lent.models, lent.materials)),
-                Some((lent.fx, lent.fx_models)),
-                Some(lent.sound),
-            )
-        }
-        None => (None, None, None),
-    };
+    let mut lent_models = Vec::new();
+    let mut lent_effects = Vec::new();
+    let mut lent_sounds = Vec::new();
+    for task in lent_helicopters {
+        let Some(lent) = task.await else {
+            continue;
+        };
+        weapons.overlay_authored(lent.weapons.weapons);
+        projectile_meshes.absorb(lent.weapons.projectiles);
+        common_tracers.absorb_definitions(lent.weapons.tracers);
+        lent_models.push((lent.models, lent.materials));
+        lent_effects.push((lent.fx, lent.fx_models));
+        lent_sounds.push(lent.sound);
+    }
     xanims.absorb(seed_xanims);
     xanims.absorb_local(map_xanims);
     weapons.resolve_sz_xanim_edges(&xanims);
@@ -576,7 +573,7 @@ pub async fn load_prepared_match_with_atlas(
         let before_runtime = common_scene_models.len().saturating_sub(1);
         common_scene_models.insert(before_runtime, scene);
     }
-    if let Some((mut models, materials)) = lent_models {
+    for (mut models, materials) in lent_models {
         let linked = global.absorb_asset_population_host_materials_win(materials);
         models.remap_walk_materials(&linked);
         world.map_xmodel_scene_assets.absorb_captured(models);
@@ -687,7 +684,7 @@ pub async fn load_prepared_match_with_atlas(
     world.fx.absorb(common_fx);
     world.fx_models.absorb(common_fx_models);
     world.fx.absorb_missing(seed_fx);
-    if let Some((fx, models)) = lent_effects {
+    for (fx, models) in lent_effects {
         world.fx.absorb_missing(fx);
         world.fx_models.absorb(models);
     }
@@ -802,8 +799,10 @@ pub async fn load_prepared_match_with_atlas(
                 })
             };
             let mut map = sound.unwrap_or_else(|| Err("the map zone never opened".into()));
-            if let (Ok(map), Some(lent)) = (&mut map, lent_sound) {
-                map.absorb_missing_aliases_unresolved(lent);
+            if let Ok(map) = &mut map {
+                for lent in lent_sounds {
+                    map.absorb_missing_aliases_unresolved(lent);
+                }
             }
             let bank = match asset_audio::compose_sound_bank(
                 sources,

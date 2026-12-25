@@ -243,6 +243,8 @@ fn presentation_matches(shown: Option<&Shown>, source: CollisionSource<'_>) -> b
         })
 }
 
+use super::vehicles::flight::gunner::scoped;
+
 fn collision_sources(
     runtime: &RoundScript,
     symbols: [u32; 3],
@@ -280,7 +282,7 @@ fn collision_source<'a>(
         model,
         attachments: &entity.attachments,
         hidden: entity.hidden,
-        thermal_draw: actor.is_some_and(|actor| actor.thermal_draw),
+        thermal_draw: actor.is_some_and(|actor| actor.thermal_draw || scoped(runtime)),
         hero_lighting: entity.hero_only_lighting || actor.is_some(),
         less_frequent_lighting: entity.less_frequent_lighting,
         aim_assist: entity.aim_assist,
@@ -312,6 +314,14 @@ fn collision_turrets(
             };
             Some((object, presence, turret.model_rotations(base)))
         })
+        .chain(runtime.vehicles.iter().filter_map(|(&object, heli)| {
+            let presence = runtime.entities.get(&object)?.presence?;
+            Some((
+                object,
+                presence,
+                super::vehicles::flight::gunner::turned_parts(heli)?,
+            ))
+        }))
         .collect()
 }
 
@@ -1163,6 +1173,7 @@ fn collect_wanted(
     let origin_field = runtime.symbol("origin");
     let angles_field = runtime.symbol("angles");
     let model_field = runtime.symbol("model");
+    let scoped = scoped(runtime);
     let RoundScript {
         entities,
         vm,
@@ -1212,7 +1223,7 @@ fn collect_wanted(
         let actor = actors.get(&object);
         let hero_lighting = entity.hero_only_lighting || actor.is_some();
         let less_frequent_lighting = entity.less_frequent_lighting;
-        let thermal_draw = actor.is_some_and(|actor| actor.thermal_draw);
+        let thermal_draw = actor.is_some_and(|actor| actor.thermal_draw || scoped);
         if let Some(inputs) = settled_inputs.as_deref_mut() {
             inputs.push(CollisionInput {
                 object,

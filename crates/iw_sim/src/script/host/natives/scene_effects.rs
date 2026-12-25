@@ -79,7 +79,7 @@ pub(super) fn set_exp_fog(world: &mut World, _: &Value, args: &[Value]) -> Resul
     Ok(Value::Undefined)
 }
 
-pub(super) fn earthquake(world: &mut World, _: &Value, args: &[Value]) -> Result<Value, String> {
+pub(crate) fn earthquake(world: &mut World, _: &Value, args: &[Value]) -> Result<Value, String> {
     if args.len() != 4 {
         return Err("earthquake expects scale, duration, origin and radius".into());
     }

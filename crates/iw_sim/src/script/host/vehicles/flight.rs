@@ -1034,6 +1034,21 @@ fn steer(velocity: Vec3, stick: Option<Stick>) -> Vec3 {
     level.with_z(velocity.z + (climb - velocity.z).clamp(-step, step))
 }
 
+fn turn(angle: &mut f32, speed: &mut f32, target: f32, limits: [f32; 3]) {
+    let [max_speed, accel, decel] = limits;
+    let left = math_iw4::angle_subtract(target, *angle);
+    let half_step = TICK_S * 0.5;
+    let braking = decel * ((half_step * half_step + 2.0 * left.abs() / decel).sqrt() - half_step);
+    let wanted = max_speed
+        .min(braking)
+        .min(left.abs() / TICK_S)
+        .copysign(left);
+    let change = wanted - *speed;
+    let step = if *speed * change < 0.0 { decel } else { accel } * TICK_S;
+    *speed += change.clamp(-step, step);
+    *angle = math_iw4::angle_subtract(*angle + *speed * TICK_S, 0.0);
+}
+
 fn tilt(velocity: Vec3, yaw: f32) -> [f32; 2] {
     let (forward, right, _) = math_iw4::angle_vectors([0.0, yaw, 0.0]);
     let lean = |axis: [f32; 3]| {
@@ -1054,7 +1069,7 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
 
     let start = origin + rotated(center, angles);
     if let Some(yaw) = stick.and_then(|stick| stick.yaw) {
-        update_angle(&mut angles[1], &mut angular[1], yaw, YAW_LIMITS, 0.0);
+        turn(&mut angles[1], &mut angular[1], yaw, YAW_LIMITS);
         if let Some(stick) = &mut stick {
             stick.course = angles[1];
         }
@@ -1102,13 +1117,7 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
         tilt(velocity, angles[1])
     };
     for (axis, target) in [(0, lean[0]), (2, lean[1])] {
-        update_angle(
-            &mut angles[axis],
-            &mut angular[axis],
-            target,
-            TILT_LIMITS,
-            0.0,
-        );
+        turn(&mut angles[axis], &mut angular[axis], target, TILT_LIMITS);
     }
     let next = at - rotated(center, angles);
     if !next.is_finite() || !velocity.is_finite() || !angles.into_iter().all(f32::is_finite) {

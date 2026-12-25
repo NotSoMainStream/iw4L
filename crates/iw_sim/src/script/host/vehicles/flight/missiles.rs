@@ -156,7 +156,9 @@ pub(super) fn operate(
     let (from, _) = presence::tag_world(world, id, tag).ok_or("helicopter has no missile racks")?;
     let aim = bore(from, target, pose(world, id).1);
     let end = Vec3::from_array(from) + aim * AIM_RANGE;
-    let missile = weapons::launch(world, pilot, weapon, from, end.to_array())?;
+    let speed = Vec3::from_array(world.round_script.vehicles[&id].velocity).dot(aim);
+    let carried = (aim * speed.max(0.0)).to_array();
+    let missile = weapons::launch(world, pilot, weapon, from, end.to_array(), carried)?;
     turrets::announce_shot(world, id, tag, weapon, from, aim.to_array(), None);
     if kind.guided
         && let Some(lased) = lased(world, pilot)

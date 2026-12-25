@@ -291,7 +291,7 @@ fn fire_weapon(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Va
         .filter(|client| world.round_script.players.contains_key(client))
         .ok_or("vehicle owner is not connected")?;
     let end = std::array::from_fn(|i| from[i] + dir[i] * 1000.0);
-    super::weapons::launch(world, crate::ClientId(owner), weapon, from, end)
+    super::weapons::launch(world, crate::ClientId(owner), weapon, from, end, [0.0; 3])
 }
 
 fn vec_field(runtime: &mut RoundScript, object: u64, name: &str) -> [f32; 3] {

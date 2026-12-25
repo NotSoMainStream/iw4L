@@ -105,9 +105,11 @@ pub(crate) fn launch(
     weapon: u32,
     start: [f32; 3],
     end: [f32; 3],
+    owner_velocity: [f32; 3],
 ) -> Result<Value, String> {
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    let projectile = crate::missile::magic_bullet(world, tick, owner, weapon, start, end)?;
+    let projectile =
+        crate::missile::magic_bullet(world, tick, owner, weapon, start, end, owner_velocity)?;
     let object = adopt(world, &projectile, "rocket")?;
     Ok(Value::Object(object))
 }
@@ -275,7 +277,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                     .ok_or("MagicBullet owner is not a player")?,
                 None => return Err("MagicBullet needs an owning player".into()),
             };
-            launch(world, owner, weapon, start, end)
+            launch(world, owner, weapon, start, end, [0.0; 3])
         },
         Method, "detonate" => |world, receiver, _| {
             let (_, id, number) = missile_of(world, receiver)?;

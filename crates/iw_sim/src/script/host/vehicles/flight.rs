@@ -9,11 +9,11 @@ use playerstate_iw4::buttons;
 pub(crate) mod gunner;
 pub(crate) mod missiles;
 
-const CRUISE_SPEED: f32 = 60.0 * MPH;
-const BOOST_SPEED: f32 = 90.0 * MPH;
-const CLIMB_SPEED: f32 = 480.0;
-const ACCEL: f32 = 520.0;
-const CLIMB_ACCEL: f32 = 640.0;
+const CRUISE_SPEED: f32 = 110.0 * MPH;
+const BOOST_SPEED: f32 = 200.0 * MPH;
+const CLIMB_SPEED: f32 = 720.0;
+const ACCEL: f32 = 960.0;
+const CLIMB_ACCEL: f32 = 960.0;
 const UNPILOTED_SINK: f32 = 160.0;
 const YAW_LIMITS: [f32; 3] = [120.0, 240.0, 240.0];
 const TILT_LIMITS: [f32; 3] = [45.0, 90.0, 60.0];

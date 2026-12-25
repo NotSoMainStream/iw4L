@@ -40,6 +40,7 @@ const WEAPON_NAME_RIGHT_INSET: f32 = 28.0;
 const OWNERDRAW_REMOTE_ANGLES: i32 = 160;
 const OWNERDRAW_REMOTE_POSITION: i32 = 161;
 pub(crate) const REMOTE_CHOPPER_MENU: &str = "remote_chopper_overlay_hd";
+pub(crate) const REMOTE_CHOPPER_OVERLAY: (&str, [f32; 2]) = ("viper_overlay_mp", [854.0, 480.0]);
 
 fn chrome_error(frame: &ChromeFrame) -> Option<String> {
     if let Some((item, error)) = frame.vis_errors.first() {

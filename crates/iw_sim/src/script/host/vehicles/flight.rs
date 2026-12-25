@@ -807,7 +807,6 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
     };
     let next = frame.next_view();
     let left = std::mem::replace(&mut frame.view, next);
-    let frame = *frame;
     let gunning = frame.gunning();
     show_crew(world, vehicle, next != View::Cockpit);
     if left != View::Gunner && !gunning {
@@ -827,14 +826,14 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
         return;
     };
     let scope = std::mem::replace(&mut pilot.scope, scope);
-    let label = pilot.sights[1];
+    let reticle = pilot.sights[0];
     if let Some(scope) = scope {
         gunner::leave(world, client, scope);
     }
-    if let Some(label) = label
-        && let Err(error) = missiles::place_label(world, label, &frame)
+    if let Some(reticle) = reticle
+        && let Err(error) = missiles::show_reticle(world, reticle, !gunning)
     {
-        diag::warn!(Sim, "{GUNSHIP}: the weapon name stays put: {error}");
+        diag::warn!(Sim, "{GUNSHIP}: the reticle stays as it was: {error}");
     }
 }
 

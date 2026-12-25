@@ -278,6 +278,7 @@ pub struct ScriptDvars<'a> {
 }
 
 pub const REMOTE_WEAPON_DVAR: &str = "ui_remote_weapon";
+pub const REMOTE_SIGHT: &str = "remote_chopper_sight";
 
 impl<'a> ScriptDvars<'a> {
     pub fn remote_weapon(&self) -> Option<&'a str> {

@@ -295,6 +295,13 @@ impl HudElemDisplay<'_> {
                     }
                     _ => (crate::images::HUD_CHROME_NAMESPACE, material.to_owned()),
                 };
+                let (material, [half_s, half_t]) = if material == sim::REMOTE_SIGHT {
+                    let (overlay, [width, height]) = crate::weaponbar::REMOTE_CHOPPER_OVERLAY;
+                    let half = [elem.width as f32 / width, elem.height as f32 / height];
+                    (overlay.to_owned(), half.map(|side| side * 0.5))
+                } else {
+                    (material, [0.5; 2])
+                };
                 if self
                     .hud_images
                     .load(material_namespace, &material)
@@ -330,10 +337,10 @@ impl HudElemDisplay<'_> {
                     y: placed.y,
                     w: placed.w,
                     h: placed.h,
-                    s0: 0.0,
-                    t0: 0.0,
-                    s1: 1.0,
-                    t1: 1.0,
+                    s0: 0.5 - half_s,
+                    t0: 0.5 - half_t,
+                    s1: 0.5 + half_s,
+                    t1: 0.5 + half_t,
                     color: face_color(color),
                     material,
                     op: Draw2dOp::StretchPic,

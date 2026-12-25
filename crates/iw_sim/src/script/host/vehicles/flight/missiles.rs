@@ -1,10 +1,9 @@
 use super::*;
 
 const AIM_RANGE: f32 = 1000.0;
-const RETICLE: (&str, i32) = ("crosshair_red", 40);
+const RETICLE: (&str, i32) = (crate::REMOTE_SIGHT, 180);
 const GUN_RETICLE: (&str, i32) = ("gfx/reticle/mg42_cross.tga", 64);
-const LABEL_DROP: f32 = 40.0;
-const REMOTE_LABEL_DROP: f32 = 76.0;
+const LABEL_DROP: f32 = 76.0;
 
 #[derive(Debug)]
 struct Kind {
@@ -96,17 +95,13 @@ pub(super) fn sights(world: &mut World, client: u32, frame: &Airframe) -> [Optio
 
 fn label(world: &mut World, client: u32, frame: &Airframe) -> Option<u64> {
     let text = hud::centered_text(world, client, frame.racks.current()?.kind.label).ok()?;
-    place_label(world, text, frame).ok()?;
+    hud::store_field(world, text, "y", &Value::Float(LABEL_DROP)).ok()?;
     Some(text)
 }
 
-pub(super) fn place_label(world: &mut World, text: u64, frame: &Airframe) -> Result<(), String> {
-    let drop = if frame.gunning() {
-        REMOTE_LABEL_DROP
-    } else {
-        LABEL_DROP
-    };
-    hud::store_field(world, text, "y", &Value::Float(drop))
+pub(super) fn show_reticle(world: &mut World, reticle: u64, shown: bool) -> Result<(), String> {
+    let alpha = if shown { 1.0 } else { 0.0 };
+    hud::store_field(world, reticle, "alpha", &Value::Float(alpha))
 }
 
 pub(crate) fn switch(world: &mut World, client: u32) {

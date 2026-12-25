@@ -200,6 +200,7 @@ pub fn presented_film_vision_with_glow_tweaks(
 pub(crate) struct AppliedVision {
     vision: Option<Option<sim::VisionChange>>,
     instant_thermal: bool,
+    thermal: bool,
     pain: Option<Option<sim::VisionChange>>,
     pain_slot: FilmVisionView,
     pain_strength: f32,
@@ -424,7 +425,9 @@ impl FilmVisionPlayback<'_> {
                 let preset = wanted
                     .as_ref()
                     .and_then(|vision| loaded_script_vision(scene, vision));
-                let duration_ms = if screen_effects.instant_thermal || self.applied.instant_thermal
+                let duration_ms = if screen_effects.instant_thermal
+                    || self.applied.instant_thermal
+                    || self.applied.thermal && !screen_effects.thermal_active
                 {
                     0
                 } else {
@@ -452,6 +455,7 @@ impl FilmVisionPlayback<'_> {
                 self.applied.vision = Some(wanted);
             }
             self.applied.instant_thermal = screen_effects.instant_thermal;
+            self.applied.thermal = screen_effects.thermal_active;
         }
         let script_forced = self.film.script_forced;
         let film_map = self.film.override_vision.or(scene.film_vision);

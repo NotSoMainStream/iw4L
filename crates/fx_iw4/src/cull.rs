@@ -54,6 +54,16 @@ pub fn cull_elem_sphere(
 }
 
 #[inline]
+pub fn outside_spawn_range(base: f32, amp: f32, camera: [f32; 3], origin: [f32; 3]) -> bool {
+    if amp == 0.0 {
+        return false;
+    }
+    let far = base + amp;
+    let dist_sq = crate::sort::sort_dist_to_cam_sq(camera, origin);
+    dist_sq < base * base || dist_sq > far * far
+}
+
+#[inline]
 pub fn elem_light_color_rgb(color_rgba: [u8; 4], scale: f32) -> [f32; 3] {
     let s = scale * (crate::FX_RECIP_255 as f32);
     let [r, g, b, _a] = color_rgba;

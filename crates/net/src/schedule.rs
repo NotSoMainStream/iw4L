@@ -186,18 +186,25 @@ pub fn update_send(frame: &FrameState, net: &mut NetState) {
     census::stamp_client_edge::<6>();
 }
 
+fn steps_ahead(frame: &FrameState, net: &NetState) -> bool {
+    frame.role == frame::RuntimeRole::Listen
+        && !frame.headless
+        && frame.in_match()
+        && frame::visual_golden::tick_limit().is_none()
+        && !frame.time_virtual.is_paused()
+        && frame.time_virtual.relative_speed() > 0.0
+        && auth::authority_should_tick(frame, net)
+}
+
+pub fn fixed_step_ready(frame: &FrameState, net: &mut NetState, due: u32) -> bool {
+    !steps_ahead(frame, net) || net.authority_world.ready(due)
+}
+
 pub fn update_early_step(frame: &FrameState, net: &mut NetState) -> Option<AuthorityClock> {
-    let speed = frame.time_virtual.relative_speed();
-    if frame.role != frame::RuntimeRole::Listen
-        || frame.headless
-        || !frame.in_match()
-        || frame::visual_golden::tick_limit().is_some()
-        || frame.time_virtual.is_paused()
-        || speed <= 0.0
-        || !auth::authority_should_tick(frame, net)
-    {
+    if !steps_ahead(frame, net) {
         return None;
     }
+    let speed = frame.time_virtual.relative_speed();
     let until_due = Duration::from_millis(AUTHORITY_MS as u64)
         .saturating_sub(frame.time_fixed.overstep())
         .div_f32(speed);

@@ -244,7 +244,18 @@ impl NativeFrameLoop {
             let awaiting_first_presentation =
                 golden_listen && main.net.authority_clock.tick == 1 && !main.net.game_active.get();
             clocks.begin_fixed_steps();
-            while !awaiting_first_presentation && clocks.next_fixed_step() {
+            while !awaiting_first_presentation && clocks.fixed.steps_due() > 0 {
+                if has_runtime
+                    && !net::schedule::fixed_step_ready(
+                        &main.frame,
+                        &mut main.net,
+                        clocks.fixed.steps_due(),
+                    )
+                {
+                    clocks.fixed.hold();
+                    break;
+                }
+                clocks.next_fixed_step();
                 main.frame.time_fixed = clocks.fixed;
                 main.frame.time = clocks.fixed.sample();
                 if has_runtime {

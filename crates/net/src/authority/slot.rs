@@ -1,10 +1,12 @@
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::runtime::{AuthorityWorld, ServerTickData};
 
 const STEP_STACK_BYTES: usize = 8 * 1024 * 1024;
+const LANDING_GRACE: Duration = Duration::from_millis(4);
+const IN_PLACE_BUDGET: Duration = Duration::from_millis(20);
 
 type StepResult = Result<ServerTickData, sim::script::Fault>;
 
@@ -14,7 +16,8 @@ pub struct AuthoritySlot {
     away: Option<Away>,
     thread: Option<StepThread>,
     step_time: Duration,
-    frame_time: Duration,
+    slow_frame: Duration,
+    held: bool,
 }
 
 struct Away {
@@ -76,6 +79,18 @@ impl StepThread {
             .expect("simulation landing lock")
             .recv()
             .expect("the simulation thread stopped")
+    }
+
+    fn receive_within(&self, grace: Duration) -> Option<Landing> {
+        let landing = self
+            .landings
+            .lock()
+            .expect("simulation landing lock")
+            .recv_timeout(grace);
+        match landing {
+            Err(RecvTimeoutError::Timeout) => None,
+            landing => Some(landing.expect("the simulation thread stopped")),
+        }
     }
 }
 
@@ -205,14 +220,34 @@ impl AuthoritySlot {
         }
     }
 
+    /// The next chance to leave comes one frame later, so a step leaves now if
+    /// waiting out a slow frame would make it late.
     pub(crate) fn should_depart(&mut self, until_due: Duration, frame: Duration) -> bool {
-        self.frame_time = (self.frame_time * 3 + frame) / 4;
-        if self.is_away() || self.home.is_none() || self.frame_time.is_zero() {
-            return false;
+        self.slow_frame = self.slow_frame.max(frame);
+        !self.is_away()
+            && self.home.is_some()
+            && !frame.is_zero()
+            && until_due < self.step_time + self.slow_frame
+    }
+
+    pub(crate) fn ready(&mut self, due: u32) -> bool {
+        let ready = match &self.away {
+            Some(away) => self.landed(away),
+            None => self.held || self.step_time * due <= IN_PLACE_BUDGET,
+        };
+        self.held = !ready;
+        ready
+    }
+
+    fn landed(&self, away: &Away) -> bool {
+        if away.landing.get().is_some() {
+            return true;
         }
-        let frame = self.frame_time.as_secs_f64();
-        let frames = (until_due.as_secs_f64() / frame).ceil().max(1.0);
-        (frames - 1.0) * frame < self.step_time.as_secs_f64()
+        let landing = self
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.receive_within(LANDING_GRACE));
+        landing.is_some_and(|landing| away.landing.set(landing).is_ok())
     }
 
     pub(crate) fn step(&mut self, tick: sim::Tick, input: sim::TickInput) -> Option<StepResult> {
@@ -266,6 +301,7 @@ impl AuthoritySlot {
 
     fn settle(&mut self, landing: Landing) -> StepResult {
         self.step_time = landing.step_time.max(self.step_time * 7 / 8);
+        self.slow_frame = self.slow_frame * 7 / 8;
         self.home = Some(landing.world);
         landing.result
     }

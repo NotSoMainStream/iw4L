@@ -1,8 +1,8 @@
 use super::*;
 
 const AIM_RANGE: f32 = 1000.0;
-const RETICLE: &str = "crosshair_red";
-const RETICLE_SIZE: i32 = 40;
+const RETICLE: (&str, i32) = ("crosshair_red", 40);
+const GUN_RETICLE: (&str, i32) = ("gfx/reticle/mg42_cross.tga", 64);
 const LABEL_DROP: f32 = 40.0;
 
 #[derive(Debug)]
@@ -85,12 +85,11 @@ pub(super) fn sights(world: &mut World, client: u32, frame: &Airframe) -> [Optio
     if !frame.armed() {
         return [None; 2];
     }
-    if frame.chin.is_none() {
-        return [hud::centered_text(world, client, "+").ok(), None];
-    }
+    let gunship = frame.chin.is_some();
+    let (material, size) = if gunship { RETICLE } else { GUN_RETICLE };
     [
-        hud::centered_shader(world, client, RETICLE, RETICLE_SIZE).ok(),
-        label(world, client, frame),
+        hud::centered_shader(world, client, material, size).ok(),
+        gunship.then(|| label(world, client, frame)).flatten(),
     ]
 }
 

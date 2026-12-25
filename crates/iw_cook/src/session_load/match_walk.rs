@@ -578,15 +578,8 @@ pub async fn load_prepared_match_with_atlas(
         models.remap_walk_materials(&linked);
         world.map_xmodel_scene_assets.absorb_captured(models);
     }
-    if multiplayer.is_none()
-        && profile == asset_core::RuntimeProfile::Campaign
-        && let Err(error) =
-            super::little_bird_cockpit::fit(&mut world.map_xmodel_scene_assets, &mut global)
-    {
-        diag::warn!(
-            World,
-            "{zone_name}: the Little Bird keeps its old cockpit: {error}"
-        );
+    if multiplayer.is_none() && profile == asset_core::RuntimeProfile::Campaign {
+        super::cockpits::fit(&mut world.map_xmodel_scene_assets, &mut global);
     }
     let atlas_worlds = match atlas_worlds::absorb_atlas_worlds(
         &mut world,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::bullet_collision::PartSelection;
 use crate::match_state::ScriptControls;
 use crate::script::host::players::links::{self, GroundReference};
 use crate::script::host::players::{self, LinkView, PlayerLink, PlayerSlot};
@@ -44,7 +45,8 @@ const FIRE_ROCKETS: u32 = buttons::THROW;
 const FIRING_ARC: f32 = 40.0;
 const PILOT_TAGS: [&str; 3] = ["tag_pilot1", "tag_driver", "tag_pilot"];
 const EYE_FROM_SEAT: Vec3 = Vec3::new(-8.0, 0.0, 23.5);
-const GUNSHIP_EYE_FROM_SEAT: Vec3 = Vec3::new(0.0, 0.0, 26.5);
+const GUNSHIP_EYE_FROM_SEAT: Vec3 = Vec3::new(-3.8, 0.0, 19.4);
+const GUNSHIP_PILOT: &str = "tag_driver";
 const GUN_WEAPONS: [&str; 2] = ["minigun_littlebird_spinnup", "minigun_littlebird"];
 const GUN_MOUNTS: [(&str, &str); 2] = [
     (
@@ -771,6 +773,8 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
     slot.pressed_buttons = 0;
     slot.piloting = Some(pilot);
     show_body(world, client, false);
+    let inside = frame.is_some_and(|frame| frame.view == View::Cockpit);
+    show_crew(world, vehicle, !inside);
     tell(
         world,
         client,
@@ -803,10 +807,13 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
     };
     let next = frame.next_view();
     let left = std::mem::replace(&mut frame.view, next);
-    if left != View::Gunner && !frame.gunning() {
+    let frame = *frame;
+    let gunning = frame.gunning();
+    show_crew(world, vehicle, next != View::Cockpit);
+    if left != View::Gunner && !gunning {
         return;
     }
-    let scope = if frame.gunning() {
+    let scope = if gunning {
         gunner::enter(world, client)
     } else {
         None
@@ -822,6 +829,31 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
     let scope = std::mem::replace(&mut pilot.scope, scope);
     if let Some(scope) = scope {
         gunner::leave(world, client, scope);
+    }
+}
+
+fn show_crew(world: &mut World, vehicle: u64, shown: bool) {
+    if airframe(world, vehicle).is_none_or(|frame| frame.chin.is_none()) {
+        return;
+    }
+    presence::settle_collision(world);
+    let presence = world
+        .round_script
+        .entities
+        .get(&vehicle)
+        .and_then(|entity| entity.presence);
+    let Some(dobj) = presence
+        .and_then(|presence| world.collision_owner_mut(presence))
+        .and_then(|row| row.dobj.as_mut())
+    else {
+        return;
+    };
+    let pilot = PartSelection::One {
+        tag: GUNSHIP_PILOT,
+        model: None,
+    };
+    if let Err(error) = dobj.set_parts_hidden(pilot, !shown) {
+        diag::warn!(Sim, "{GUNSHIP}: the pilot stays in view: {error}");
     }
 }
 
@@ -872,6 +904,7 @@ fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
         pilot.show_to_mission(&mut world.client_meta_mut(id).controls);
     }
     show_body(world, client, true);
+    show_crew(world, pilot.vehicle, true);
     let seat = pilot.seat.filter(|_| flown);
     let seated = resume_seat(world, client, pilot.ground, seat);
     let tick = world.step_request.as_ref().expect("step_request").tick;

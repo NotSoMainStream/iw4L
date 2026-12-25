@@ -277,7 +277,14 @@ pub struct ScriptDvars<'a> {
     server: &'a [(String, String)],
 }
 
+pub const REMOTE_WEAPON_DVAR: &str = "ui_remote_weapon";
+
 impl<'a> ScriptDvars<'a> {
+    pub fn remote_weapon(&self) -> Option<&'a str> {
+        self.string(REMOTE_WEAPON_DVAR)
+            .filter(|name| !name.is_empty())
+    }
+
     pub fn string(&self, name: &str) -> Option<&'a str> {
         self.client
             .iter()

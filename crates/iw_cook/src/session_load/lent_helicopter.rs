@@ -5,21 +5,23 @@ use std::collections::BTreeSet;
 struct Loan {
     name: &'static str,
     lender: &'static str,
-    sound_lender: Option<&'static str>,
+    localized: Option<&'static str>,
     borrowers: &'static [&'static str],
     vehicle: &'static str,
     models: &'static [&'static str],
     weapons: &'static [&'static str],
     missile_sounds: &'static [(&'static str, &'static str)],
     sounds: &'static [&'static str],
-    overlays: &'static [&'static str],
+    strings: &'static [(&'static str, &'static str)],
 }
+
+type Localized = (asset_audio::SoundCatalog, asset_game::LocalizeCatalog);
 
 const LOANS: [Loan; 3] = [
     Loan {
         name: "Little Bird",
         lender: "boneyard",
-        sound_lender: None,
+        localized: None,
         borrowers: &["trainer"],
         vehicle: "littlebird",
         models: &[
@@ -38,31 +40,37 @@ const LOANS: [Loan; 3] = [
             "littlebird_gatling_cooldown",
             "littlebird_gatling_fire",
         ],
-        overlays: &[],
+        strings: &[],
     },
     Loan {
         name: "Little Bird rockets",
         lender: "boneyard",
-        sound_lender: None,
+        localized: None,
         borrowers: &["gulag"],
         vehicle: "",
         models: &[],
         weapons: &["littlebird_ffar"],
         missile_sounds: &[],
         sounds: &[],
-        overlays: &[],
+        strings: &[],
     },
     Loan {
         name: "Chopper Gunner Apache",
         lender: "common_mp",
-        sound_lender: Some("localized_common_mp"),
+        localized: Some("localized_common_mp"),
         borrowers: &["trainer", "boneyard", "roadkill", "gulag"],
         vehicle: "cobra_minigun_mp",
         models: &["vehicle_apache_mp"],
         weapons: &["cobra_player_minigun", "cobra_ffar", "harrier_ffar"],
         missile_sounds: &[("remotemissile_projectile", "harrier_ffar")],
         sounds: &[],
-        overlays: &["ac130_overlay_105mm", "ac130_overlay_grain"],
+        strings: &[
+            ("localized_common_mp", "AC130_HUD_WEAPON_25MM"),
+            (
+                "localized_code_post_gfx_mp",
+                "PLATFORM_UI_AC130_TOGGLE_THERMAL",
+            ),
+        ],
     },
 ];
 
@@ -89,22 +97,28 @@ pub(super) fn start(
         })
         .map(|loan| {
             let zone = zone.to_owned();
-            let sound = loan
-                .sound_lender
-                .map(|lender| crate::spawn_load(async move { lent_sound(family, lender) }));
-            crate::spawn_load(async move { borrow(family, loan, load, sound, &zone).await })
+            let localized = loan
+                .localized
+                .map(|lender| crate::spawn_load(async move { localized(family, lender, loan) }));
+            crate::spawn_load(async move { borrow(family, loan, load, localized, &zone).await })
         })
         .collect()
 }
 
-fn lent_sound(
-    family: asset_core::FamilyId,
-    lender: &str,
-) -> Result<asset_audio::SoundCatalog, String> {
+fn localized(family: asset_core::FamilyId, lender: &str, loan: &Loan) -> Result<Localized, String> {
     let (catalog, _) = asset_audio::ensure_zone_sound(&find_lender(family, lender)?);
-    let mut catalog = std::sync::Arc::unwrap_or_clone(catalog?);
-    catalog.finalize();
-    Ok(catalog)
+    let mut sound = std::sync::Arc::unwrap_or_clone(catalog?);
+    sound.finalize();
+    let mut strings = asset_game::LocalizeCatalog::default();
+    for (zone, name) in loan.strings {
+        let zone = find_lender(family, zone)?;
+        let spoken = asset_game::load_localize_catalog_in_lane(&zone)?;
+        let text = spoken
+            .raw_text(name)
+            .ok_or_else(|| format!("{name} is missing"))?;
+        strings.insert_bytes(name, text);
+    }
+    Ok((sound, strings))
 }
 
 fn find_lender(family: asset_core::FamilyId, lender: &str) -> Result<std::path::PathBuf, String> {
@@ -117,16 +131,19 @@ async fn borrow(
     family: asset_core::FamilyId,
     loan: &Loan,
     load: crate::VehicleLoader,
-    sound: Option<async_task::Task<Result<asset_audio::SoundCatalog, String>>>,
+    localized: Option<async_task::Task<Result<Localized, String>>>,
     zone: &str,
 ) -> Option<VehicleAssets> {
     let started = std::time::Instant::now();
     let Loan { name, lender, .. } = loan;
     let mut lent = lend(family, loan, load);
-    if let Some(sound) = sound {
-        let sound = sound.await;
-        match (&mut lent, sound) {
-            (Ok(assets), Ok(sound)) => assets.sound = sound,
+    if let Some(localized) = localized {
+        let localized = localized.await;
+        match (&mut lent, localized) {
+            (Ok(assets), Ok((sound, strings))) => {
+                assets.sound = sound;
+                assets.strings = strings;
+            }
             (_, Err(error)) => diag::warn!(World, "{zone}: the {name} is silent: {error}"),
             _ => {}
         }
@@ -284,13 +301,6 @@ fn trim(
             })
             .map(|index| index.order()),
     );
-    for overlay in loan.overlays {
-        let index = assets
-            .materials
-            .material_index_by_ns(family, overlay)
-            .ok_or_else(|| format!("{overlay} is missing"))?;
-        keep.insert(index.order());
-    }
     let (materials, order) = std::mem::take(&mut assets.materials).into_subset(&keep);
     let mut compact = vec![usize::MAX; order.last().map_or(0, |last| last + 1)];
     for (new, old) in order.into_iter().enumerate() {

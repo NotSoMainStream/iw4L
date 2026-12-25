@@ -152,7 +152,15 @@ pub(crate) fn centered_shader(
     material: &str,
     size: i32,
 ) -> Result<u64, String> {
-    let id = shader(world, client, material, [size; 2])?;
+    let elem = new_hud_elem(world, HudAudience::Client(client))?;
+    let (id, slot) = slot_of(world, &elem)?;
+    let index = world.hud_material_index(material);
+    edit(world, slot, |s| {
+        s.elem.elem_type = HE_TYPE_MATERIAL;
+        s.elem.material_index = i32::from(index);
+        s.elem.width = size;
+        s.elem.height = size;
+    });
     for (name, value) in [
         ("alignx", "center"),
         ("aligny", "middle"),
@@ -161,32 +169,6 @@ pub(crate) fn centered_shader(
     ] {
         store_field(world, id, name, &Value::string(value))?;
     }
-    Ok(id)
-}
-
-pub(crate) fn full_screen(world: &mut World, client: u32, material: &str) -> Result<u64, String> {
-    let id = shader(world, client, material, [640, 480])?;
-    for name in ["horzalign", "vertalign"] {
-        store_field(world, id, name, &Value::string("fullscreen"))?;
-    }
-    Ok(id)
-}
-
-fn shader(
-    world: &mut World,
-    client: u32,
-    material: &str,
-    [width, height]: [i32; 2],
-) -> Result<u64, String> {
-    let elem = new_hud_elem(world, HudAudience::Client(client))?;
-    let (id, slot) = slot_of(world, &elem)?;
-    let index = world.hud_material_index(material);
-    edit(world, slot, |s| {
-        s.elem.elem_type = HE_TYPE_MATERIAL;
-        s.elem.material_index = i32::from(index);
-        s.elem.width = width;
-        s.elem.height = height;
-    });
     Ok(id)
 }
 

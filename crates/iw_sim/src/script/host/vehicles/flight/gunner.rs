@@ -8,8 +8,7 @@ const WHITE_HOT: &str = "thermal_mp";
 const BLACK_HOT: &str = "missilecam";
 const VISION_MS: i32 = 500;
 const THERMAL_FLAGS: u32 = 0x8 | 0x10;
-const OVERLAYS: [&str; 2] = ["ac130_overlay_grain", "ac130_overlay_105mm"];
-const GRAIN: f32 = 0.3;
+const REMOTE: &str = "heli_remote_mp";
 const SPREAD_DEGREES: f32 = 0.5;
 const SHAKE: f32 = 0.2;
 const SHAKE_SECONDS: f32 = 0.5;
@@ -28,7 +27,6 @@ pub(crate) struct Scope {
     black_hot: bool,
     flags: u32,
     vision: Option<crate::VisionChange>,
-    overlays: [Option<u64>; 2],
 }
 
 pub(super) fn mount(
@@ -83,34 +81,37 @@ fn see(world: &mut World, client: u32, name: &str) {
     });
 }
 
+fn show_remote(world: &mut World, client: u32, weapon: &str) {
+    natives::player::publish_client_dvar(
+        world,
+        client,
+        crate::REMOTE_WEAPON_DVAR,
+        weapon.to_owned(),
+    );
+}
+
 pub(super) fn enter(world: &mut World, client: u32) -> Option<Scope> {
     let id = crate::ClientId(client);
     let flags = world.player(id)?.other_flags & THERMAL_FLAGS;
     let vision = world.client_meta(id)?.view_effects.thermal_vision.clone();
-    let overlays = OVERLAYS.map(|name| hud::full_screen(world, client, name).ok());
-    if let Some(grain) = overlays[0] {
-        hud::store_field(world, grain, "alpha", &Value::Float(GRAIN)).ok()?;
-    }
+    show_remote(world, client, REMOTE);
     see(world, client, WHITE_HOT);
     world.player_mut(id)?.other_flags |= THERMAL_FLAGS;
     tell(
         world,
         client,
-        "Fire: chain gun   Aim: missiles   Switch weapon: rockets or Hellfires   Use: white or black hot   Melee: chase view",
+        "Fire: chain gun   Aim: missiles   Switch weapon: rockets or Hellfires   Melee: chase view",
     );
     Some(Scope {
         black_hot: false,
         flags,
         vision,
-        overlays,
     })
 }
 
 pub(super) fn leave(world: &mut World, client: u32, scope: Scope) {
     let id = crate::ClientId(client);
-    for overlay in scope.overlays.into_iter().flatten() {
-        hud::destroy(world, overlay);
-    }
+    show_remote(world, client, "");
     if let Some(ps) = world.player_mut(id) {
         ps.other_flags = ps.other_flags & !THERMAL_FLAGS | scope.flags;
     }

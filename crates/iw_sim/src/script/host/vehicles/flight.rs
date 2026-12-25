@@ -827,8 +827,14 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
         return;
     };
     let scope = std::mem::replace(&mut pilot.scope, scope);
+    let label = pilot.sights[1];
     if let Some(scope) = scope {
         gunner::leave(world, client, scope);
+    }
+    if let Some(label) = label
+        && let Err(error) = missiles::place_label(world, label, &frame)
+    {
+        diag::warn!(Sim, "{GUNSHIP}: the weapon name stays put: {error}");
     }
 }
 

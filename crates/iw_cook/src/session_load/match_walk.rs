@@ -527,6 +527,7 @@ pub async fn load_prepared_match_with_atlas(
         lent_models.push((lent.models, lent.materials));
         lent_effects.push((lent.fx, lent.fx_models));
         lent_sounds.push(lent.sound);
+        strings.absorb(lent.strings);
     }
     xanims.absorb(seed_xanims);
     xanims.absorb_local(map_xanims);

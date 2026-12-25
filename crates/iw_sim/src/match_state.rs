@@ -42,7 +42,7 @@ pub fn class_catalog_perk_name(id: u32) -> Option<&'static str> {
 
 pub use snapshot_meta::{
     ActorGaze, ActorOverlay, ClientSnapshotMeta, DroppedItemAmmo, ItemPickupRecord,
-    PlayerDObjSnapshot, ScriptDvars, SnapshotMeta, TargetBoxDvar,
+    PlayerDObjSnapshot, REMOTE_WEAPON_DVAR, ScriptDvars, SnapshotMeta, TargetBoxDvar,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

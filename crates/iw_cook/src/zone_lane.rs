@@ -229,6 +229,7 @@ pub struct VehicleAssets {
     pub fx: asset_game::FxCatalog,
     pub fx_models: asset_game::FxModelCatalog,
     pub sound: asset_audio::SoundCatalog,
+    pub strings: asset_game::LocalizeCatalog,
 }
 
 pub type VehicleLoader = fn(&Path, &ZoneImage) -> Result<VehicleAssets, String>;

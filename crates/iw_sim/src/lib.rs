@@ -132,10 +132,10 @@ pub use match_state::{
     DroppedItemAmmo, EntityEventPayload, EntityEventRecord, EventAudience, EventRecord,
     FLASH_HIDDEN, InputReceipt, ItemPickupRecord, KillcamHud, LinkedWeaponView, LoadoutSpec,
     LocationSelection, MENU_COMMAND_TAIL, MatchEndReason, MenuCommand, MenuCommandKind,
-    PelletFxRecord, PersonalClass, PlayerDObjSnapshot, RadarMode, RemoteMissile, SIM_EVENT_ROSTER,
-    ScriptBlur, ScriptControls, ScriptDepthOfField, ScriptDvars, ScriptSeat, ScriptWaterSheeting,
-    SimEvent, SimEventRow, SnapshotMeta, TargetBoxDvar, ViewEffects, VisionChange, is_postfx_dvar,
-    sim_event_is_reliable,
+    PelletFxRecord, PersonalClass, PlayerDObjSnapshot, REMOTE_WEAPON_DVAR, RadarMode,
+    RemoteMissile, SIM_EVENT_ROSTER, ScriptBlur, ScriptControls, ScriptDepthOfField, ScriptDvars,
+    ScriptSeat, ScriptWaterSheeting, SimEvent, SimEventRow, SnapshotMeta, TargetBoxDvar,
+    ViewEffects, VisionChange, is_postfx_dvar, sim_event_is_reliable,
 };
 pub use player_anim_script::{
     AnimConditions, AnimScriptCommand, AnimScriptCondition, AnimScriptItem, PlayerAnimScript,

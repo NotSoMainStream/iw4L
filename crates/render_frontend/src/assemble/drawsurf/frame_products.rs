@@ -573,6 +573,7 @@ impl ProductListWriter<'_> {
         scene: Option<&crate::prepare::scene::world::WorldScene>,
         gfx: Option<&crate::scene::GfxScene>,
         world_run_surfs: &[u16],
+        receivers: &mut Option<super::dlight_receivers::StaticReceivers>,
         policy: ProductTechniquePolicy<'_>,
     ) {
         let light = &mut *self.product;
@@ -581,6 +582,19 @@ impl ProductListWriter<'_> {
         if inputs.primary_lights.len() <= inputs.map_light_n {
             return;
         }
+        let root = colour.camera_static.as_ref().zip(scene);
+        if let Some((root, scene)) = root
+            && !receivers
+                .as_ref()
+                .is_some_and(|rows| rows.matches(root, scene))
+        {
+            *receivers = Some(super::dlight_receivers::StaticReceivers::new(
+                root,
+                scene,
+                world_run_surfs,
+            ));
+        }
+        let mut lit = Vec::new();
         for (i, dlight) in inputs
             .primary_lights
             .iter()
@@ -590,19 +604,26 @@ impl ProductListWriter<'_> {
             let Ok(index) = u8::try_from(i) else {
                 continue;
             };
-            for draw in colour.camera_items() {
-                if super::dlight_receivers::dlight_receiver_keep(
+            if let (Some(_), Some(rows)) = (root, receivers.as_ref()) {
+                rows.lit(dlight.origin, dlight.radius, &mut lit);
+            }
+            let resident = root
+                .into_iter()
+                .flat_map(|(root, _)| lit.iter().map(|&draw| &root.ordered_draws[draw as usize]));
+            let dynamic = colour.ordered_draws.iter().filter(|draw| {
+                super::dlight_receivers::dlight_receiver_keep(
                     draw,
                     dlight.origin,
                     dlight.radius,
                     scene,
                     gfx,
                     world_run_surfs,
-                ) {
-                    let mut row = *draw;
-                    row.key = super::with_scene_light_index(draw.key, index);
-                    light.ordered_draws.push(row);
-                }
+                )
+            });
+            for draw in render_gpu::contracts::merge_camera_draws(resident, dynamic) {
+                let mut row = *draw;
+                row.key = super::with_scene_light_index(draw.key, index);
+                light.ordered_draws.push(row);
             }
         }
         self.fill(
@@ -818,6 +839,7 @@ pub struct CameraProducts {
     colour_persist: ProductCompaction,
     emissive_persist: ProductCompaction,
     light_persist: ProductCompaction,
+    light_receivers: Option<super::dlight_receivers::StaticReceivers>,
     resident_colour: Option<Arc<FrameProduct>>,
     resident_emissive: Option<Arc<FrameProduct>>,
 }
@@ -832,6 +854,7 @@ impl Default for CameraProducts {
             colour_persist: ProductCompaction::default(),
             emissive_persist: ProductCompaction::default(),
             light_persist: ProductCompaction::default(),
+            light_receivers: None,
             resident_colour: None,
             resident_emissive: None,
         }
@@ -1498,6 +1521,7 @@ fn execute_camera_products(
         colour_persist,
         emissive_persist,
         light_persist,
+        light_receivers,
         resident_colour,
         resident_emissive,
     } = camera_products;
@@ -1700,6 +1724,7 @@ fn execute_camera_products(
         scene,
         gfx.map(|g| &g.scene),
         world_run_surfs,
+        light_receivers,
         ProductTechniquePolicy {
             base: draw_method.tech_type(),
             light_types: light_types_owned.as_slice(),

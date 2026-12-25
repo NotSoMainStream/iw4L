@@ -336,9 +336,22 @@ pub(crate) struct CollisionSettlement {
     source_symbols: Option<[u32; 3]>,
     non_reflexive: bool,
     untracked_sources: bool,
+    reposed: Vec<ScriptModelId>,
 }
 
 impl CollisionSettlement {
+    pub(super) fn repose(
+        &mut self,
+        settled: u64,
+        revision: u64,
+        presences: impl Iterator<Item = ScriptModelId>,
+    ) {
+        if self.revision == Some(settled) {
+            self.revision = Some(revision);
+            self.reposed.extend(presences);
+        }
+    }
+
     fn input(&self, object: u64) -> Option<&CollisionInput> {
         self.inputs
             .binary_search_by_key(&object, |row| row.object)
@@ -464,6 +477,7 @@ pub(crate) fn settle_collision(world: &mut World) {
             .changes(&runtime, symbols, revision);
         let turrets = collision_turrets(&runtime, symbols[1]);
         if changes.as_ref().is_some_and(Vec::is_empty)
+            && runtime.collision_settlement.reposed.is_empty()
             && runtime.collision_settlement.turrets == turrets
         {
             runtime.collision_settlement.reused += 1;
@@ -473,6 +487,7 @@ pub(crate) fn settle_collision(world: &mut World) {
         (changes, turrets, symbols)
     };
     let incremental = changes.is_some();
+    let mut reposed = std::mem::take(&mut world.round_script.collision_settlement.reposed);
     let mut placements = CollisionPlacements::default();
     let mut inputs = Vec::new();
     let wanted = if let Some(changes) = changes {
@@ -566,7 +581,10 @@ pub(crate) fn settle_collision(world: &mut World) {
         }
     };
     if incremental {
-        for (presence, _) in placements.iter() {
+        reposed.extend(placements.iter().map(|(presence, _)| presence));
+        reposed.sort_unstable();
+        reposed.dedup();
+        for presence in reposed {
             for row in world.collision_owners_mut(presence) {
                 materialize(row);
             }
@@ -974,13 +992,7 @@ fn with_tag_dobj_settled<T>(
         return read(slot.appearance.as_ref()?.dobj.as_ref()?);
     }
     let presence = world.round_script.entities.get(&object)?.presence?;
-    if let Some(dobj) = world
-        .entity_collision_capabilities()
-        .iter()
-        .find(|row| row.owner.script_model() == Some(presence))?
-        .dobj
-        .as_ref()
-    {
+    if let Some(dobj) = world.collision_owner(presence)?.dobj.as_ref() {
         return read(dobj);
     }
     let (model, origin, angles) = {

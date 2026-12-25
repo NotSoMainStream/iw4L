@@ -1392,6 +1392,17 @@ impl SimState {
         Some(&mut self.entity_collision_capabilities[index])
     }
 
+    pub(crate) fn collision_owner(
+        &self,
+        id: ScriptModelId,
+    ) -> Option<&EntityCollisionCapabilities> {
+        let range = collision_owner_range(
+            &self.entity_collision_capabilities,
+            crate::AuthorityModelOwner::ScriptModel(id),
+        );
+        self.entity_collision_capabilities[range].first()
+    }
+
     pub(crate) fn collision_owners_mut(
         &mut self,
         id: ScriptModelId,

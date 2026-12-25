@@ -694,7 +694,10 @@ impl AuthorityDObjState {
         snapshot.state_revision = self.pose_revision;
         self.semantic_state.tree = Some(snapshot);
         self.semantic_state.pose_revision = self.pose_revision;
-        self.pose_request.tree = Some(tree.clone());
+        match &mut self.pose_request.tree {
+            Some(posed) => posed.copy_from(tree),
+            posed => *posed = Some(tree.clone()),
+        }
         self.current_collision = None;
         self.materialized_pose_revision = None;
     }

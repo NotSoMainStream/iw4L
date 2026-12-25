@@ -41,12 +41,10 @@ impl Search {
         let positions: Vec<_> = graph.nodes().iter().map(|node| node.origin).collect();
         let mut candidates: Vec<_> = (0..positions.len())
             .filter(|&i| !graph.links[i].is_empty())
+            .map(|i| (distance(origin, positions[i]), i))
             .collect();
-        candidates.sort_by(|&a, &b| {
-            distance(origin, positions[a])
-                .total_cmp(&distance(origin, positions[b]))
-                .then(a.cmp(&b))
-        });
+        candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let candidates = candidates.into_iter().map(|(_, i)| i).collect();
         let count = positions.len();
         Self {
             origin,

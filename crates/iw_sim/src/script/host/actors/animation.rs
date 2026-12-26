@@ -15,7 +15,16 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
         })
         .collect();
     for id in ids {
+        let actor = world.round_script.actors.get_mut(&id).unwrap();
+        let pain = std::mem::take(&mut actor.damage.pending_pain);
         let actor = &world.round_script.actors[&id];
+        if actor.anim_script_kind == Some(scripted::ControlKind::Pain)
+            && actor
+                .anim_script_thread
+                .is_some_and(|serial| crate::script::runtime::engine_thread_alive(world, serial))
+        {
+            continue;
+        }
         if anim_mode::effective(actor) == anim_mode::Mode::PointRelative {
             continue;
         }
@@ -45,6 +54,9 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
             kind
         } else if transition {
             scripted::ControlKind::CoverArrival
+        } else if pain && !running_to {
+            moving = false;
+            scripted::ControlKind::Pain
         } else if moving {
             scripted::ControlKind::Move
         } else if running_to {

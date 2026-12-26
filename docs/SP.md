@@ -147,7 +147,10 @@ format facts to stay compatible with, not code.
    then `spawner` run before level main. Retail animscripts drive them: the engine
    picks `stop`/`move`/`cover_*`/`combat` from goal route, claimed node and
    `enemy`, holds `animcustom`, `animscripted` (via `scripted::init`), `pain` and
-   `death`, and switches with `killanimscript` + `end_script`. The motor walks the
+   `death`, and switches with `killanimscript` + `end_script`. A surviving human
+   soldier with `allowpain` gets the hit details and runs the pain script until
+   it finishes. Scripted actions, traversal, turret duty, grenade responses and
+   active arrival sequences keep control. The motor walks the
    route at the anim tree's blended root-motion speed (`animmode` none) or applies
    root motion, turning per `orientmode`. Path nodes are script objects; goals
    route with the bots' A\* (`bots::nav::campaign`); node objects take the keys of

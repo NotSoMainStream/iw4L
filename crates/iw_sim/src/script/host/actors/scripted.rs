@@ -7,6 +7,7 @@ pub(crate) enum ControlKind {
     Custom,
     Stop,
     Move,
+    Pain,
     Death,
     Combat,
     CoverArrival,
@@ -40,6 +41,7 @@ impl ControlKind {
             Self::Custom => "custom",
             Self::Stop => "stop",
             Self::Move => "move",
+            Self::Pain => "pain",
             Self::Death => "death",
             Self::Combat => "combat",
             Self::CoverArrival => "cover_arrival",
@@ -170,7 +172,9 @@ pub(super) fn finish_previous(world: &mut World, id: u64, now: i64) -> Result<()
             run_function(world, id, end, now)?;
         }
     } else if let Some(previous) = previous.filter(|kind| {
-        *kind == ControlKind::Move || kind.is_cover() || *kind == ControlKind::GrenadeCower
+        matches!(kind, ControlKind::Move | ControlKind::Pain)
+            || kind.is_cover()
+            || *kind == ControlKind::GrenadeCower
     }) {
         let module = match species {
             Species::Human => format!("animscripts/{}", previous.name()),

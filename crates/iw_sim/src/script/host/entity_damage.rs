@@ -411,6 +411,9 @@ pub(crate) fn damage_object(world: &mut World, object: u64, hit: &ObjectHit) -> 
             Value::String(weapon.clone().into()),
         ],
     );
+    if after > 0 && after < before {
+        super::actors::death::pain(&mut world.round_script, object, hit, &weapon);
+    }
     if before > 0 && after <= 0 {
         // G_Damage notifies non-player death with attacker, MOD and weapon.
         let death_weapon = if hit.weapon == 0 {

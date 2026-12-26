@@ -17,8 +17,13 @@ const ACCEL: f32 = 960.0;
 const CLIMB_ACCEL: f32 = 960.0;
 const UNPILOTED_SINK: f32 = 160.0;
 const YAW_LIMITS: [f32; 3] = [120.0, 240.0, 240.0];
-const TILT_LIMITS: [f32; 3] = [45.0, 90.0, 60.0];
+const PITCH_LIMITS: [f32; 3] = [90.0, 180.0, 180.0];
+const ROLL_LIMITS: [f32; 3] = [45.0, 90.0, 60.0];
 const MAX_TILT: f32 = 20.0;
+const AIM_TILT_START: f32 = 5.0;
+const AIM_TILT_CATCH_UP: f32 = 2.0;
+const MAX_AIM_TILT: f32 = 30.0;
+const AIM_TILT_CLEARANCE: f32 = 200.0;
 const CEILING: f32 = 6000.0;
 const HULL_HALF_WIDTH: f32 = 72.0;
 const SPAWN_HEIGHT: f32 = 300.0;
@@ -171,6 +176,7 @@ struct Stick {
     boost: bool,
     course: f32,
     yaw: Option<f32>,
+    nose_down: f32,
 }
 
 fn squash(name: &str) -> String {
@@ -1035,7 +1041,7 @@ fn board_nearby(world: &mut World, client: u32) {
 fn stick(world: &World, vehicle: u64) -> Option<Stick> {
     let client = pilot_of(world, vehicle)?;
     let id = crate::ClientId(client);
-    let yaw = world.player(id)?.viewangles[1];
+    let [pitch, yaw, _] = world.player(id)?.viewangles;
     if world.client_meta(id)?.controls.frozen {
         return Some(Stick::default());
     }
@@ -1051,6 +1057,7 @@ fn stick(world: &World, vehicle: u64) -> Option<Stick> {
         boost: held(buttons::SPRINT),
         course: yaw,
         yaw: (!gunning).then_some(yaw),
+        nose_down: if gunning { 0.0 } else { aim_tilt(pitch) },
     })
 }
 
@@ -1097,6 +1104,13 @@ fn tilt(velocity: Vec3, yaw: f32) -> [f32; 2] {
         (velocity.dot(Vec3::from_array(axis)) / CRUISE_SPEED).clamp(-1.0, 1.0) * MAX_TILT
     };
     [lean(forward), lean(right)]
+}
+
+fn aim_tilt(pitch: f32) -> f32 {
+    let down = math_iw4::angle_subtract(pitch, 0.0);
+    ((down - AIM_TILT_START) * AIM_TILT_CATCH_UP)
+        .min(down)
+        .clamp(0.0, MAX_AIM_TILT)
 }
 
 pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, String> {
@@ -1156,11 +1170,17 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     let lean = if frame.grounded {
         [0.0; 2]
     } else {
-        tilt(velocity, angles[1])
+        let mut lean = tilt(velocity, angles[1]);
+        let nose_down = stick.map_or(0.0, |stick| stick.nose_down);
+        if nose_down > lean[0] {
+            let below = at - Vec3::Z * AIM_TILT_CLEARANCE;
+            let room = sweep_hull(world, at, below, half, exclude).fraction;
+            lean[0] = lean[0].max(nose_down * room);
+        }
+        lean
     };
-    for (axis, target) in [(0, lean[0]), (2, lean[1])] {
-        turn(&mut angles[axis], &mut angular[axis], target, TILT_LIMITS);
-    }
+    turn(&mut angles[0], &mut angular[0], lean[0], PITCH_LIMITS);
+    turn(&mut angles[2], &mut angular[2], lean[1], ROLL_LIMITS);
     let next = at - rotated(center, angles);
     if !next.is_finite() || !velocity.is_finite() || !angles.into_iter().all(f32::is_finite) {
         return Err("helicopter flight produced non-finite motion".into());

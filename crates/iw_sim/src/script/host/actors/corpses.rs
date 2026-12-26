@@ -127,7 +127,9 @@ fn eviction_rank(at: [f32; 3], observers: &[([f32; 3], [f32; 3])]) -> (u8, f32) 
     (if behind { 2 } else { u8::from(sideways) }, nearest)
 }
 
-fn reclaim_slot(world: &mut World) -> Result<usize, String> {
+type View = ([f32; 3], [f32; 3]);
+
+fn observers(world: &mut World) -> Result<Vec<View>, String> {
     let mut observers = Vec::new();
     world.visit_players(|_, player| {
         let mut eye = player.origin;
@@ -141,6 +143,56 @@ fn reclaim_slot(world: &mut World) -> Result<usize, String> {
     {
         return Err("corpse eviction requires a finite player view".into());
     }
+    Ok(observers)
+}
+
+const UNDELETABLE: i32 = 4;
+
+pub(crate) fn evict_actor(world: &mut World) -> Result<bool, String> {
+    let observers = observers(world)?;
+    let runtime = &mut world.round_script;
+    let actors: Vec<u64> = runtime.actors.keys().copied().collect();
+    if let Some(gone) = actors.iter().find(|id| !runtime.script_is_defined(id)) {
+        runtime.delete_entity(*gone);
+        return Ok(true);
+    }
+    let mut selected: Option<(u64, (u8, f32))> = None;
+    for id in actors {
+        let flags = match runtime.object_field(id, "spawnflags") {
+            Value::Int(flags) => flags,
+            _ => 0,
+        };
+        let Value::Vector(at) = runtime.object_field(id, "origin") else {
+            continue;
+        };
+        let rank = eviction_rank(at, &observers);
+        if flags & UNDELETABLE == 0 && selected.is_none_or(|(_, best)| rank > best) {
+            selected = Some((id, rank));
+        }
+    }
+    let Some((id, _)) = selected else {
+        return Ok(false);
+    };
+    release(world, id);
+    Ok(true)
+}
+
+pub(crate) fn release(world: &mut World, id: u64) {
+    let number = world
+        .round_script
+        .entities
+        .get(&id)
+        .filter(|entity| entity.presence.is_some())
+        .map(|entity| entity.number);
+    crate::script::runtime::raise(world, Value::Object(id), "death", Vec::new());
+    world.round_script.delete_entity(id);
+    if let Some(number) = number {
+        world.remove_script_mover_by_number(number);
+    }
+}
+
+fn reclaim_slot(world: &mut World) -> Result<usize, String> {
+    let observers = observers(world)?;
     let entries = {
         let runtime = &world.round_script;
         runtime.actor_corpses.slots[..runtime.actor_corpses.count].to_vec()

@@ -58,6 +58,121 @@ fn random_ammo(
     })
 }
 
+pub(crate) fn place(world: &mut World, object: u64, classname: &str) -> Result<(), String> {
+    let (mut origin, mut angles, flags, clipmask) = {
+        let runtime = &mut world.round_script;
+        let Value::Vector(origin) = runtime.object_field(object, "origin") else {
+            return Err(format!("{classname}: weapon item has no origin"));
+        };
+        let angles = match runtime.object_field(object, "angles") {
+            Value::Vector(v) => v,
+            _ => [0.; 3],
+        };
+        let flags = match runtime.object_field(object, "spawnflags") {
+            Value::Int(v) => v,
+            _ => 0,
+        };
+        let clipmask = match runtime.object_field(object, "clipmask") {
+            Value::Int(v) if v != 0 => v as u32,
+            _ => crate::item::ITEM_PLACEMENT_MASK,
+        };
+        (origin, angles, flags, clipmask)
+    };
+    let mut ground = ENTITYNUM_NONE;
+    if flags & 1 == 0 {
+        let mut start = origin;
+        let end = [origin[0], origin[1], origin[2] - 4096.0];
+        let trace = |start| world.trace_clip(start, end, [0.0; 3], [1.0; 3], clipmask);
+        let mut hit = trace(start);
+        if hit.startsolid != 0 {
+            start[2] -= 15.0;
+            hit = trace(start);
+        }
+        if hit.startsolid != 0 {
+            diag::warn!(
+                Sim,
+                "campaign map item {classname} starts in solid at {origin:?}"
+            );
+        }
+        origin = std::array::from_fn(|i| start[i] + (end[i] - start[i]) * hit.fraction);
+        ground = i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(
+            hit.hit_type,
+            hit.hit_id,
+        ));
+        if hit.fraction < 1.0 {
+            let forward = glam::Vec3::from_array(math_iw4::angles_to_axis(angles)[0]);
+            let up = glam::Vec3::from_array(hit.normal);
+            let right = up.cross(forward);
+            let forward = right.cross(up);
+            angles =
+                math_iw4::axis_to_angles([forward.to_array(), right.to_array(), up.to_array()]);
+            angles[2] += 90.0;
+        }
+    }
+    let weapon = world
+        .weapon_index_by_script_name(&classname[7..])
+        .filter(|weapon| *weapon != 0)
+        .ok_or_else(|| format!("{classname}: weapon index is unavailable"))?;
+    let facts = world
+        .weapon_item_facts(weapon)
+        .ok_or_else(|| format!("{classname}: native weapon item facts are unavailable"))?;
+    let mut seed = world.anim_event_seed();
+    let primary = random_ammo(weapon, facts, flags, &mut seed)?;
+    let alternate = if facts.alternate == 0 {
+        None
+    } else {
+        let alt = world
+            .weapon_item_facts(facts.alternate)
+            .ok_or_else(|| format!("{classname}: alternate weapon item facts are unavailable"))?;
+        if alt.ammo.shared_ammo {
+            None
+        } else {
+            Some(random_ammo(facts.alternate, alt, flags, &mut seed)?)
+        }
+    };
+    world.set_anim_event_seed(seed);
+    let number = world
+        .allocate_dynamic_entity(crate::gentity::EntityRunKind::Item)
+        .map_err(|error| format!("map weapon item allocation: {error:?}"))?
+        .number();
+    let stationary = |base| entity_iw4::Trajectory {
+        tr_type: entity_iw4::TR_STATIONARY,
+        tr_time: 0,
+        tr_duration: 0,
+        tr_base: base,
+        tr_delta: [0.; 3],
+    };
+    let mut state = crate::gentity::init_item_state(
+        number,
+        primary.weapon,
+        stationary(origin),
+        stationary(angles),
+        ENTITYNUM_NONE,
+    );
+    state.ground_entity_num = ground;
+    world.push_dropped_item(DroppedItem {
+        state,
+        origin,
+        falling: false,
+        clip_r: primary.clip_r,
+        clip_l: primary.clip_l,
+        stock: primary.stock,
+        scavenger: false,
+        drop_seq: 0,
+        authored: true,
+        dual_wield: primary.dual_wield,
+        alternate,
+        hide_part_bits: crate::item::model::initial_mask(world, primary.weapon, state.weapon_model),
+    });
+    let runtime = &mut world.round_script;
+    runtime.set_object_field(object, "origin", Value::Vector(origin));
+    runtime.set_object_field(object, "angles", Value::Vector(angles));
+    let entity = runtime.entities.get_mut(&object).unwrap();
+    entity.kind = EntityKind::Item(number);
+    entity.number = number;
+    Ok(())
+}
+
 pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
     if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return Ok(());
@@ -71,127 +186,9 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
         })
         .map(|(object, entity)| (*object, entity.classname.clone()))
         .collect();
-    let mut prepared = Vec::new();
+    let count = objects.len();
     for (object, classname) in objects {
-        let (mut origin, mut angles, flags, clipmask) = {
-            let runtime = &mut world.round_script;
-            let Value::Vector(origin) = runtime.object_field(object, "origin") else {
-                return Err(format!("{classname}: weapon item has no origin"));
-            };
-            let angles = match runtime.object_field(object, "angles") {
-                Value::Vector(v) => v,
-                _ => [0.; 3],
-            };
-            let flags = match runtime.object_field(object, "spawnflags") {
-                Value::Int(v) => v,
-                _ => 0,
-            };
-            let clipmask = match runtime.object_field(object, "clipmask") {
-                Value::Int(v) if v != 0 => v as u32,
-                _ => crate::item::ITEM_PLACEMENT_MASK,
-            };
-            (origin, angles, flags, clipmask)
-        };
-        let mut ground = ENTITYNUM_NONE;
-        if flags & 1 == 0 {
-            let mut start = origin;
-            let end = [origin[0], origin[1], origin[2] - 4096.0];
-            let trace = |start| world.trace_clip(start, end, [0.0; 3], [1.0; 3], clipmask);
-            let mut hit = trace(start);
-            if hit.startsolid != 0 {
-                start[2] -= 15.0;
-                hit = trace(start);
-            }
-            if hit.startsolid != 0 {
-                diag::warn!(
-                    Sim,
-                    "campaign map item {classname} starts in solid at {origin:?}"
-                );
-            }
-            origin = std::array::from_fn(|i| start[i] + (end[i] - start[i]) * hit.fraction);
-            ground = i32::from(clipmap_iw4::trace::trace_get_entity_hit_id(
-                hit.hit_type,
-                hit.hit_id,
-            ));
-            if hit.fraction < 1.0 {
-                let forward = glam::Vec3::from_array(math_iw4::angles_to_axis(angles)[0]);
-                let up = glam::Vec3::from_array(hit.normal);
-                let right = up.cross(forward);
-                let forward = right.cross(up);
-                angles =
-                    math_iw4::axis_to_angles([forward.to_array(), right.to_array(), up.to_array()]);
-                angles[2] += 90.0;
-            }
-        }
-        let weapon = world
-            .weapon_index_by_script_name(&classname[7..])
-            .filter(|weapon| *weapon != 0)
-            .ok_or_else(|| format!("{classname}: weapon index is unavailable"))?;
-        let facts = world
-            .weapon_item_facts(weapon)
-            .ok_or_else(|| format!("{classname}: native weapon item facts are unavailable"))?;
-        let mut seed = world.anim_event_seed();
-        let primary = random_ammo(weapon, facts, flags, &mut seed)?;
-        let alternate = if facts.alternate == 0 {
-            None
-        } else {
-            let alt = world.weapon_item_facts(facts.alternate).ok_or_else(|| {
-                format!("{classname}: alternate weapon item facts are unavailable")
-            })?;
-            if alt.ammo.shared_ammo {
-                None
-            } else {
-                Some(random_ammo(facts.alternate, alt, flags, &mut seed)?)
-            }
-        };
-        world.set_anim_event_seed(seed);
-        prepared.push((object, origin, angles, ground, primary, alternate));
-    }
-    let count = prepared.len();
-    for (object, origin, angles, ground, primary, alternate) in prepared {
-        let number = world
-            .allocate_dynamic_entity(crate::gentity::EntityRunKind::Item)
-            .map_err(|error| format!("map weapon item allocation: {error:?}"))?
-            .number();
-        let stationary = |base| entity_iw4::Trajectory {
-            tr_type: entity_iw4::TR_STATIONARY,
-            tr_time: 0,
-            tr_duration: 0,
-            tr_base: base,
-            tr_delta: [0.; 3],
-        };
-        let mut state = crate::gentity::init_item_state(
-            number,
-            primary.weapon,
-            stationary(origin),
-            stationary(angles),
-            ENTITYNUM_NONE,
-        );
-        state.ground_entity_num = ground;
-        world.push_dropped_item(DroppedItem {
-            state,
-            origin,
-            falling: false,
-            clip_r: primary.clip_r,
-            clip_l: primary.clip_l,
-            stock: primary.stock,
-            scavenger: false,
-            drop_seq: 0,
-            authored: true,
-            dual_wield: primary.dual_wield,
-            alternate,
-            hide_part_bits: crate::item::model::initial_mask(
-                &world,
-                primary.weapon,
-                state.weapon_model,
-            ),
-        });
-        let runtime = &mut world.round_script;
-        runtime.set_object_field(object, "origin", Value::Vector(origin));
-        runtime.set_object_field(object, "angles", Value::Vector(angles));
-        let entity = runtime.entities.get_mut(&object).unwrap();
-        entity.kind = EntityKind::Item(number);
-        entity.number = number;
+        place(world, object, &classname)?;
     }
     if count != 0 {
         diag::info!(Sim, "campaign map weapon items: {count} initialized");
@@ -267,4 +264,35 @@ pub(crate) fn set_ammo(world: &mut World, number: i32, args: &[Value]) -> Result
         }
     }
     Ok(Value::Undefined)
+}
+
+pub(super) fn follow_script(world: &mut World) {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
+        return;
+    }
+    let items: Vec<(u64, i32)> = world
+        .round_script
+        .entities
+        .iter()
+        .filter_map(|(object, entity)| match entity.kind {
+            EntityKind::Item(number) => Some((*object, number)),
+            _ => None,
+        })
+        .collect();
+    for (object, number) in items {
+        let fields =
+            ["origin", "angles"].map(|field| world.round_script.object_field(object, field));
+        let Some(item) = world
+            .dropped_item_mut_by_number(number)
+            .filter(|item| item.authored)
+        else {
+            continue;
+        };
+        let [Value::Vector(origin), Value::Vector(angles)] = fields else {
+            continue;
+        };
+        item.origin = origin;
+        item.state.tr_base = origin;
+        item.state.apos_tr_base = angles;
+    }
 }

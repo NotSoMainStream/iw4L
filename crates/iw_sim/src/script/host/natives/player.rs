@@ -828,7 +828,15 @@ fn register_death(registry: &mut NativeRegistry) {
         },
     );
     entity_methods!(registry, result;
-        "startragdoll" set => |world, receiver, _| corpse_anim(world, receiver)?,
+        "startragdoll" set => |world, receiver, _| {
+            let runtime = &world.round_script;
+            let dying = runtime
+                .entity(receiver)
+                .is_some_and(|(id, _)| runtime.actors.get(&id).is_some_and(|actor| !actor.alive));
+            if !dying {
+                corpse_anim(world, receiver)?;
+            }
+        },
     );
     engine_fns!(registry, result;
         "getanimlength" => |world, args| Ok(Value::Float(anim_clip(world, args, 0)?.duration())),

@@ -1,6 +1,8 @@
 use super::*;
 use glam::Vec3;
 
+const UNSTICK_RISE: f32 = 64.0;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum PathMode {
     #[default]
@@ -10,7 +12,7 @@ pub(super) enum PathMode {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Body {
-    wrecked: bool,
+    pub(super) wrecked: bool,
     crashing_disabled: bool,
     conveyor: Vec3,
     previous_relative_velocity: Vec3,
@@ -50,6 +52,10 @@ fn vec(args: &[Value], at: usize) -> Result<Vec3, String> {
 
 pub(super) fn bounds(world: &mut World, id: u64) -> Result<(Vec3, Vec3), String> {
     super::super::presence::settle_collision(world);
+    settled_bounds(world, id)
+}
+
+fn settled_bounds(world: &mut World, id: u64) -> Result<(Vec3, Vec3), String> {
     let model = world.round_script.object_field(id, "model");
     if let Value::String(name) = &model {
         let retained = world.model_capability(name).flatten();
@@ -71,6 +77,21 @@ pub(super) fn bounds(world: &mut World, id: u64) -> Result<(Vec3, Vec3), String>
         ));
     }
     Ok(((mins + maxs) * 0.5, (maxs - mins) * 0.5))
+}
+
+pub(super) fn world_box(world: &mut World, id: u64) -> Result<([f32; 3], [f32; 3]), String> {
+    super::super::presence::settle_collision(world);
+    settled_box(world, id)
+}
+
+pub(super) fn settled_box(world: &mut World, id: u64) -> Result<([f32; 3], [f32; 3]), String> {
+    let (center, half) = settled_bounds(world, id)?;
+    let runtime = &mut world.round_script;
+    let origin = Vec3::from_array(vec_field(runtime, id, "origin"));
+    let axis = math_iw4::angles_to_axis(vec_field(runtime, id, "angles")).map(Vec3::from_array);
+    let middle = origin + axis[0] * center.x + axis[1] * center.y + axis[2] * center.z;
+    let reach = axis[0].abs() * half.x + axis[1].abs() * half.y + axis[2].abs() * half.z;
+    Ok(((middle - reach).to_array(), (middle + reach).to_array()))
 }
 
 pub(super) fn world_to_body(velocity: [f32; 3], angles: [f32; 3]) -> [f32; 3] {
@@ -365,6 +386,12 @@ pub(in crate::script::host) fn check_array_write(
     }
 }
 
+pub(super) fn carry(h: &mut Heli, motion: &Motion) {
+    if let Some(body) = &mut h.physics {
+        body.previous_relative_velocity = Vec3::from_array(motion.velocity) - body.conveyor;
+    }
+}
+
 pub(super) fn teleport(h: &mut Heli) {
     if let Some(body) = &mut h.physics {
         body.previous_relative_velocity = -body.conveyor;
@@ -490,6 +517,25 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<Motion, String> {
     }
     velocity.z -= gravity * TICK_S;
     velocity = velocity.clamp_length_max(facts.max_velocity);
+    let hull_trace = |start: Vec3, end: Vec3| {
+        world.trace_world_box_except(
+            movement_iw4::GroundTraceInput {
+                start: start.to_array(),
+                end: end.to_array(),
+                mins: (-hull).to_array(),
+                maxs: hull.to_array(),
+                tracemask: crate::bullet_collision::MASK_PHYS_WORLD,
+            },
+            exclude,
+        )
+    };
+    if hull_trace(at, at).startsolid != 0 {
+        let above = at + Vec3::Z * UNSTICK_RISE;
+        let drop = hull_trace(above, at);
+        if drop.startsolid == 0 {
+            at = above.lerp(at, drop.fraction);
+        }
+    }
     let mut left = TICK_S;
     let mut grounded = false;
     for _ in 0..4 {
@@ -497,16 +543,7 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<Motion, String> {
             break;
         }
         let end = at + velocity * left;
-        let trace = world.trace_world_box_except(
-            movement_iw4::GroundTraceInput {
-                start: at.to_array(),
-                end: end.to_array(),
-                mins: (-hull).to_array(),
-                maxs: hull.to_array(),
-                tracemask: crate::bullet_collision::MASK_PHYS_WORLD,
-            },
-            exclude,
-        );
+        let trace = hull_trace(at, end);
         at += (end - at) * trace.fraction;
         if trace.fraction >= 1.0 {
             break;

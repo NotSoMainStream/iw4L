@@ -25,6 +25,7 @@ pub mod restart;
 mod sentry_placement;
 pub mod spectators;
 pub mod tables;
+pub(crate) mod targets;
 pub mod triggers;
 pub mod turrets;
 pub mod vehicles;

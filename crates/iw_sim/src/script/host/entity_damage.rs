@@ -366,7 +366,9 @@ pub(crate) fn damage_object(world: &mut World, object: u64, hit: &ObjectHit) -> 
         .unwrap_or(String::new());
     let weapon = crate::script_player::weapon_name(&world, hit.weapon);
     let attacker = &hit.attacker;
-    if world.round_script.entities[&object].kind == super::entities::EntityKind::Vehicle {
+    if world.round_script.entities[&object].kind == super::entities::EntityKind::Vehicle
+        && world.round_script.profile != asset_core::RuntimeProfile::Campaign
+    {
         super::vehicles::damage(world, object, hit, attacker.clone(), &weapon, &part);
         return true;
     }

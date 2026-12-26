@@ -377,16 +377,8 @@ pub(crate) fn reserved_ride_bounds(world: &mut World) -> Vec<(u32, [f32; 3], [f3
         .into_iter()
         .filter_map(|(client, seat)| {
             let ride = mission_ride(world, &seat)?;
-            let (center, half) = physics::bounds(world, ride).ok()?;
-            let (origin, angles) = pose(world, ride);
-            let axis = math_iw4::angles_to_axis(angles).map(Vec3::from_array);
-            let middle = origin + rotated(center, angles);
-            let reach = axis[0].abs() * half.x + axis[1].abs() * half.y + axis[2].abs() * half.z;
-            Some((
-                client,
-                (middle - reach).to_array(),
-                (middle + reach).to_array(),
-            ))
+            let (mins, maxs) = physics::world_box(world, ride).ok()?;
+            Some((client, mins, maxs))
         })
         .collect()
 }

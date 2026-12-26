@@ -90,6 +90,15 @@ fn parse(source: &str) -> Result<LocalPlayerProfile, String> {
                 .map_err(|_| "invalid intel bitset".to_owned())?;
             continue;
         }
+        if name
+            .trim()
+            .eq_ignore_ascii_case(LocalPlayerProfile::MISSION_DIFFICULTY)
+        {
+            if !profile.set_text(name.trim(), value.trim()) {
+                return Err("invalid mission difficulty digits".to_owned());
+            }
+            continue;
+        }
         let value = value
             .trim()
             .parse::<i32>()
@@ -102,7 +111,7 @@ fn parse(source: &str) -> Result<LocalPlayerProfile, String> {
             return Err(format!("invalid byte for {}", name.trim()));
         }
         if !profile.set_int(name.trim(), value) {
-            return Err(format!("unknown profile field {}", name.trim()));
+            diag::warn!(Console, "local profile field {} is unknown", name.trim());
         }
     }
     Ok(profile)
@@ -110,10 +119,20 @@ fn parse(source: &str) -> Result<LocalPlayerProfile, String> {
 
 fn serialize(profile: &LocalPlayerProfile) -> String {
     let mut source = String::from("# iw4l local player profile v1\n");
+    let unset = LocalPlayerProfile::default();
     for name in LocalPlayerProfile::ALL_FIELDS {
+        if LocalPlayerProfile::PROGRESS_FIELDS.contains(&name)
+            && profile.get_int(name) == unset.get_int(name)
+        {
+            continue;
+        }
         source.push_str(&format!("{name}={}\n", profile.get_int(name).unwrap()));
     }
     source.push_str(&format!("intel_found={}\n", profile.intel_found));
+    let name = LocalPlayerProfile::MISSION_DIFFICULTY;
+    if profile.get_text(name) != unset.get_text(name) {
+        source.push_str(&format!("{name}={}\n", profile.get_text(name).unwrap()));
+    }
     source
 }
 

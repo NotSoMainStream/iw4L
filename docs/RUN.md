@@ -148,7 +148,7 @@ that many rows (the window's aspect) and scales it up. Multiplayer settings
 contain the player-name field (Enter to edit and accept, Escape to cancel). These settings persist across
 launches in `$XDG_CONFIG_HOME/iw4l/settings.cfg` or `~/.config/iw4l/settings.cfg`
 on Linux; `IW4L_SETTINGS_PATH` selects a separate settings file for probes.
-Listen hosts also persist the three script completion percentages in `profile.cfg`
+Listen hosts also persist the local player profile fields in `profile.cfg`
 beside that file. `IW4L_PROFILE_PATH` overrides the completion-profile path.
 
 Listen hosts and clients store a signing key and derived account ID in

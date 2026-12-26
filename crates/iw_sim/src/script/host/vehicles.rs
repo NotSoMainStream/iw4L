@@ -11,6 +11,7 @@ pub(crate) const DAMAGE: &str = "maps/mp/gametypes/_callbacksetup::codecallback_
 mod engine;
 pub(crate) mod flight;
 pub(super) mod physics;
+mod road;
 mod wheels;
 
 const VEHICLE_SLOTS: u8 = 8;
@@ -19,6 +20,7 @@ const MAX_DRAG_SPEED: f32 = 60.0 * MPH;
 const TICK_S: f32 = crate::MATCH_TICK_MS as f32 / 1000.0;
 const ARRIVED: f32 = 4.0;
 const GUNNER_RANGE: f32 = 8192.0;
+const WRECK: &str = "script_vehicle_corpse";
 
 #[derive(Clone, Debug)]
 pub(crate) struct Plane {
@@ -33,6 +35,7 @@ pub(crate) struct Heli {
     motion: Option<asset_core::VehicleMotion>,
     physics: Option<physics::Body>,
     flight: Option<flight::Airframe>,
+    road: Option<road::Road>,
     path_mode: physics::PathMode,
     engine: Option<engine::Engine>,
     team: Option<u8>,
@@ -52,6 +55,8 @@ pub(crate) struct Heli {
     speed: f32,
     max_speed: f32,
     path_speed: f32,
+    manual_speed: bool,
+    wait_speed: Option<f32>,
     accel: f32,
     decel: f32,
     heading: [f32; 3],
@@ -118,6 +123,7 @@ impl Default for Heli {
             motion: None,
             physics: None,
             flight: None,
+            road: None,
             path_mode: physics::PathMode::default(),
             engine: None,
             team: None,
@@ -137,6 +143,8 @@ impl Default for Heli {
             speed: 0.0,
             max_speed: 0.0,
             path_speed: 0.0,
+            manual_speed: false,
+            wait_speed: None,
             accel: 0.0,
             decel: 0.0,
             heading: [1.0, 0.0, 0.0],
@@ -491,23 +499,27 @@ fn node(runtime: &mut RoundScript, object: u64) -> Result<[f32; 3], String> {
     }
 }
 
+fn node_value(runtime: &mut RoundScript, node: u64, name: &str) -> Result<Option<f32>, String> {
+    let value = match runtime.object_field(node, name) {
+        Value::Undefined => return Ok(None),
+        Value::Int(value) => value as f32,
+        Value::Float(value) => value,
+        Value::String(value) => value
+            .parse::<f32>()
+            .map_err(|_| format!("vehicle node {name} must be numeric"))?,
+        _ => return Err(format!("vehicle node {name} must be numeric")),
+    };
+    if !value.is_finite() || value < 0.0 || !(value * MPH).is_finite() {
+        return Err(format!(
+            "vehicle node {name} must be finite and nonnegative"
+        ));
+    }
+    Ok(Some(value))
+}
+
 fn apply_path_speed(runtime: &mut RoundScript, node: u64, vehicle: u64) -> Result<(), String> {
     let mut field = |name: &str| -> Result<Option<f32>, String> {
-        let value = match runtime.object_field(node, name) {
-            Value::Undefined => return Ok(None),
-            Value::Int(value) => value as f32,
-            Value::Float(value) => value,
-            Value::String(value) => value
-                .parse::<f32>()
-                .map_err(|_| format!("vehicle node {name} must be numeric"))?,
-            _ => return Err(format!("vehicle node {name} must be numeric")),
-        };
-        if !value.is_finite() || value < 0.0 || !(value * MPH).is_finite() {
-            return Err(format!(
-                "vehicle node {name} must be finite and nonnegative"
-            ));
-        }
-        Ok(Some(value * MPH))
+        Ok(node_value(runtime, node, name)?.map(|value| value * MPH))
     };
     let Some(speed) = field("speed")? else {
         return Ok(());
@@ -525,6 +537,9 @@ fn apply_path_speed(runtime: &mut RoundScript, node: u64, vehicle: u64) -> Resul
         .get_mut(&vehicle)
         .ok_or("entity is not a vehicle")?;
     vehicle.path_speed = speed;
+    if vehicle.manual_speed {
+        return Ok(());
+    }
     vehicle.max_speed = speed;
     vehicle.accel = accel.map_or_else(
         || {
@@ -631,6 +646,16 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             };
             heli(world, receiver)?.team = Some(team);
         },
+        "freevehicle" set => |world, receiver, _| {
+            heli(world, receiver)?;
+            let id = super::natives::engine::entity_id(world, receiver)?;
+            let runtime = &mut world.round_script;
+            runtime.vehicles.remove(&id);
+            runtime.entities.get_mut(&id).unwrap().classname = WRECK.into();
+            for name in ["classname", "code_classname"] {
+                runtime.set_object_field(id, name, Value::string(WRECK));
+            }
+        },
     );
     engine_fns!(registry, result;
         "getallvehiclenodes" => |world, _| vehicle_array(world, Some("info_vehicle_node")),
@@ -709,6 +734,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                         .get_mut(&object)
                         .ok_or("receiver is not a vehicle")?;
                     vehicle.goal = None;
+                    vehicle.road = None;
                     vehicle.path_running = false;
                     vehicle.speed = 0.0;
                     vehicle.velocity = [0.0; 3];
@@ -734,6 +760,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             vehicle.accel = vehicle.accel.max(speed);
             vehicle.decel = vehicle.decel.max(speed);
             vehicle.path_running = false;
+            vehicle.road = None;
             set_goal(vehicle, goal, true);
         },
         "attachpath" set => |world, receiver, args| {
@@ -744,6 +771,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             vehicle.path_node = Some(object);
             vehicle.path_running = false;
             vehicle.goal = None;
+            let vehicle = super::natives::engine::entity_id(world, receiver)?;
+            road::attach(&mut world.round_script, vehicle);
         },
         "startpath" set => |world, receiver, args| {
             let attached = heli(world, receiver)?.path_node;
@@ -755,6 +784,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let vehicle_id = super::natives::engine::entity_id(world, receiver)?;
             let runtime = &mut world.round_script;
             if runtime.profile == asset_core::RuntimeProfile::Campaign {
+                if let Some(vehicle) = runtime.vehicles.get_mut(&vehicle_id) {
+                    vehicle.manual_speed = false;
+                }
                 apply_path_speed(runtime, object, vehicle_id)?;
             }
             let vehicle = runtime
@@ -764,6 +796,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             vehicle.path_node = Some(object);
             vehicle.path_running = true;
             set_goal(vehicle, origin, true);
+            road::attach(runtime, vehicle_id);
+            road::follow(runtime, vehicle_id, None);
         },
         "setswitchnode" set => |world, receiver, args| {
             heli(world, receiver)?;
@@ -773,7 +807,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let runtime = &mut world.round_script;
             let next = next_node(runtime, from)?;
             let goal = node(runtime, to)?;
-            let vehicle = runtime.vehicles.get_mut(&vehicle).unwrap();
+            let vehicle_id = vehicle;
+            let vehicle = runtime.vehicles.get_mut(&vehicle_id).unwrap();
             if vehicle.path_node.is_some() && vehicle.path_node == next {
                 vehicle.path_switch = None;
                 vehicle.path_node = Some(to);
@@ -781,6 +816,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             } else {
                 vehicle.path_switch = Some((from, to));
             }
+            road::follow(runtime, vehicle_id, None);
         },
     );
     entity_methods!(registry, result;
@@ -924,6 +960,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let stop = optional(args, 1, int)?.unwrap_or(0) != 0;
             let heli = heli(world, receiver)?;
             heli.path_running = false;
+            heli.road = None;
             set_goal(heli, goal, stop);
         },
         "vehicle_setspeed" set => |world, receiver, args| {
@@ -931,6 +968,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let accel = optional(args, 1, float)?.unwrap_or(speed / MPH).max(1.0) * MPH;
             let decel = optional(args, 2, float)?.map_or(accel, |d| d.max(1.0) * MPH);
             let heli = heli(world, receiver)?;
+            heli.manual_speed = true;
             heli.max_speed = speed;
             heli.accel = accel;
             heli.decel = decel;
@@ -964,6 +1002,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 );
             heli.velocity = direction.map(|v| v * speed);
             heli.heading = direction;
+            heli.manual_speed = true;
             heli.max_speed = speed;
             heli.speed = speed;
             heli.accel = heli.accel.max(speed);
@@ -974,7 +1013,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             if !speed.is_finite() || speed < 0.0 {
                 return Err("wait speed must be finite and nonnegative".into());
             }
-            heli(world, receiver)?.max_speed = speed;
+            heli(world, receiver)?.wait_speed = Some(speed);
         },
         "resumespeed" set => |world, receiver, args| {
             let accel = float(args, 0)?;
@@ -982,6 +1021,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 return Err("resume acceleration must be finite".into());
             }
             let vehicle = heli(world, receiver)?;
+            vehicle.manual_speed = false;
             vehicle.max_speed = vehicle.path_speed;
             vehicle.accel = accel.max(1.0) * MPH;
         },
@@ -1426,7 +1466,11 @@ pub(crate) fn advance(world: &mut World) {
             .map_or(100, |facts| facts.fire_time_ms.max(1));
         let before = world.round_script.vehicles[&id].speed;
         let vehicle = &world.round_script.vehicles[&id];
-        let motion = if vehicle.flight.is_some() || vehicle.physics.is_some() {
+        let motion = if road::drives(vehicle) {
+            let motion = road::advance(world, id);
+            physics::carry(world.round_script.vehicles.get_mut(&id).unwrap(), &motion);
+            motion
+        } else if vehicle.flight.is_some() || vehicle.physics.is_some() {
             let moved = if vehicle.flight.is_some() {
                 flight::advance(world, id)
             } else {
@@ -1482,13 +1526,20 @@ pub(crate) fn advance(world: &mut World) {
         if let Some(engine) = &mut heli.engine {
             engine.advance(now, speed, before);
         }
+        if heli
+            .wait_speed
+            .take_if(|wait| (before - *wait) * (speed - *wait) <= 0.0)
+            .is_some()
+        {
+            notes.push(("reached_wait_speed", Vec::new()));
+        }
         if let Some(reached) = reached_node {
-            let next = match runtime.vehicles[&id].path_switch {
-                Some((from, to)) if from == reached => {
-                    runtime.vehicles.get_mut(&id).unwrap().path_switch = None;
-                    Ok(Some(to))
-                }
-                _ => next_node(runtime, reached),
+            let switch = runtime.vehicles[&id]
+                .path_switch
+                .filter(|(from, _)| *from == reached);
+            let next = match switch {
+                Some((_, to)) => Ok(Some(to)),
+                None => next_node(runtime, reached),
             };
             let successor = next.and_then(|next| {
                 if runtime.profile == asset_core::RuntimeProfile::Campaign {
@@ -1504,10 +1555,11 @@ pub(crate) fn advance(world: &mut World) {
                     let vehicle = runtime.vehicles.get_mut(&id).unwrap();
                     vehicle.path_node = Some(node);
                     set_goal(vehicle, goal, true);
+                    road::follow(runtime, id, Some(reached));
                 }
                 Ok(None) => {
                     runtime.vehicles.get_mut(&id).unwrap().path_running = false;
-                    notes.push(("end_of_path", Vec::new()));
+                    notes.push(("reached_end_node", Vec::new()));
                 }
                 Err(error) => {
                     runtime.vehicles.get_mut(&id).unwrap().path_running = false;
@@ -1517,6 +1569,9 @@ pub(crate) fn advance(world: &mut World) {
                         vec![Value::string(&error)],
                     ));
                 }
+            }
+            if switch.is_some() {
+                runtime.vehicles.get_mut(&id).unwrap().path_switch = None;
             }
             runtime.vm.pending_notifies.push((
                 Value::Object(reached),
@@ -1537,6 +1592,24 @@ pub(crate) fn advance(world: &mut World) {
             diag::warn!(Sim, "littlebird: {error}");
         }
     }
+}
+
+pub(crate) fn mission_boxes(world: &mut World) -> Vec<(u64, [f32; 3], [f32; 3])> {
+    let vehicles: Vec<u64> = world
+        .round_script
+        .vehicles
+        .iter()
+        .filter(|(_, vehicle)| vehicle.flight.is_none())
+        .map(|(id, _)| *id)
+        .collect();
+    super::presence::settle_collision(world);
+    vehicles
+        .into_iter()
+        .filter_map(|id| {
+            let (mins, maxs) = physics::settled_box(world, id).ok()?;
+            Some((id, mins, maxs))
+        })
+        .collect()
 }
 
 pub(crate) fn compass_rows(world: &mut World) -> Vec<crate::CompassVehicle> {

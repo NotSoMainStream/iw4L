@@ -28,7 +28,23 @@ pub(crate) fn compile(
     profile: asset_core::RuntimeProfile,
 ) -> Result<PreparedSimWeapons, &'static str> {
     let rules = WeaponHostRules::default();
-    let aliases: Vec<_> = weapons.native_script_aliases().chain(aliases).collect();
+    let campaign = profile == asset_core::RuntimeProfile::Campaign;
+    let native = |id: u32| weapons.native_script_name_of(id).to_ascii_lowercase();
+    let natives: std::collections::BTreeMap<_, _> = weapons
+        .published_weapons()
+        .filter(|weapon| campaign && weapon.wire_id() != 0)
+        .map(|weapon| (native(weapon.wire_id()), weapon.wire_id()))
+        .collect();
+    let suffixed: Vec<_> = natives
+        .values()
+        .map(|&id| (weapons.script_name_of(id), id))
+        .filter(|(name, _)| !natives.contains_key(name))
+        .collect();
+    let aliases: Vec<_> = suffixed
+        .into_iter()
+        .chain(weapons.native_script_aliases())
+        .chain(aliases)
+        .collect();
     let mut refused = Vec::new();
     let groups = weapons.configuration_transition_groups();
     let rows = weapons.published_weapons().map(|weapon| {
@@ -89,7 +105,11 @@ pub(crate) fn compile(
             penetration: weapons
                 .penetration_facts_of(id)
                 .unwrap_or(weapon_iw4::BulletPenFacts::default()),
-            script_name: weapons.script_name_of(id),
+            script_name: if campaign {
+                native(id)
+            } else {
+                weapons.script_name_of(id)
+            },
             setup,
             clip_model: weapons.clip_model_of(id).unwrap_or("").to_owned(),
             world_model: (

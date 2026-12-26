@@ -128,8 +128,8 @@ format facts to stay compatible with, not code.
    are bare (`m4_grunt`); level-zone world gun models join the catalog.
    SP `playsound` notifies after the alias's length (first variant: loaded PCM
    size, streamed WAV header read from the IWDs on first use; mp3 or unknown
-   waits 2 s); SP profile fields last one
-   session. Trainer runs; its faults left need actors, anim trees, vehicles.
+   waits 2 s); SP profile fields are
+   saved in `profile.cfg`. Trainer runs; its faults left need actors, anim trees, vehicles.
    In-world video (`CINEMATIC_*` textures) once a mission needs it.
 5. Script anim trees — in progress. `host/script_anim.rs`: `useanimtree`,
    the `setanim`/`setflaggedanim` family, `clearanim`, anim time/weight,
@@ -164,10 +164,17 @@ format facts to stay compatible with, not code.
    attached gun's `tag_flash`) for actors, turrets and vehicles alike. Tags of
    attached models answer on the sim side (`gettagorigin`, `muzzle`). Damage
    fills the `damage*` fields. Map `script_vehicle`s are live, spawners
-   `vehicle_dospawn()`; ground vehicles roll `info_vehicle_node` paths
-   (`resumespeed` returns to the speed the path last set). Level
+   `vehicle_dospawn()`; wheeled and tracked vehicles
+   follow `info_vehicle_node` paths on the ground: they steer toward the next
+   node, blend between node speeds, and stand on their wheel contacts, so pitch
+   and roll come from the road. A speed set by script holds until `resumespeed`
+   or a new path. On a path they do not collide with the world and send no
+   `veh_collision` or `veh_jolt`; a wreck returns to free vehicle physics.
+   Triggers honour the spawnflags for axis, ally and neutral AI, no players, and
+   vehicles. A forced spawn at the AI limit removes the least visible actor whose
+   spawner allows it. Level
    `weapon_*` and actor drops are weapon items, level `misc_turret`s turrets of
-   their `weaponinfo`; ownerless level rockets count as the player's. Trainer and favela run with no
+   their `weaponinfo`; ownerless level rockets belong to the world and credit no player. Trainer and favela run with no
    script faults. Most levels reach no combat without input; roadkill's opening
    firefight does. `setviewmodel` stores the name; `getviewmodel` returns it.
    Arms bind at load: the level's hands (`setViewmodel` literal from its own
@@ -204,8 +211,9 @@ format facts to stay compatible with, not code.
    explosions, no `new_enemy` event; no projectile ping: retail maps it to `grenade danger`,
    which only battlechatter reads, for frags). An owned missile with explosion
    damage notifies its owner `projectile_impact` (weapon, position, explosion
-   radius) when it explodes (AC-130, remote missile); stand-in-owned rockets
-   (vehicles, ownerless `magicbullet`) notify nobody.
+   radius) when it explodes (AC-130, remote missile); so does a rocket from a
+   vehicle that player owns. Rockets owned by an actor or by the world (ownerless
+   `magicbullet`) notify nobody.
    Spawn fields take retail values (`fovcosine` 0.01, `suppressionwait`, `walkdist`, …); 5 corpses are kept.
    `setengagementmin/maxdist` set the `engage*` fields (falloff out of order is a
    script error; the cover score's toward/away term reads them). `updateplayersightaccuracy`
@@ -260,14 +268,14 @@ format facts to stay compatible with, not code.
    of the goal. `getaispeciesarray` filters on it. `getcorpsearray` returns the kept
    corpses, `clearallcorpses` removes them. `getgroundposition` sweeps its box down.
 7. Player: `notifyoncommand` binds console commands (campaign set in
-   `controls/campaign.rs`). Use triggers reach 72 units (retail SP `player_useRadius`). Tagged links ride the tag in campaign, so rig scenes
+   `controls/campaign.rs`). Use triggers reach `player_useRadius` (72 units by default). Some saved dvars are stored but not read yet: sun-sample size, specular scale, `compassMaxRange`, `g_friendlyfireDist`, the player FOV scales and the HUD fade times. Tagged links ride the tag in campaign, so rig scenes
    place the player; `playerlinktoblend` eases onto the tag over its blend time, `lerpviewangleclamp`
    sets the linked view limits at once. `turret useby(player)` mans a turret
    (aims with the view, fires on attack). `mountvehicle` drives with arcade
    handling over the ground. `magicgrenade[manual]` and AI grenades fly
    under the weapon's projectile bounce physics (`predict_projectile_state`, ownerless: no player is
    credited) and explode wherever they are when the timer runs out; AI flee from the predicted resting spot. `allowfire`/`allowmelee`
-   refuse those buttons. Lock-on targets (`target_set`/`target_remove`/`target_istarget`/`target_getarray`, at most 32) feed the Javelin and Stinger scripts; `target_isinrect`/`target_isincircle` project the target onto the player's screen (640 wide at the given fov). Their HUD shaders are not drawn. `linktoblendtotag` links onto the tag (no ease). Objectives follow retail (`objectives/campaign.rs`): text, up to eight
+   refuse those buttons. Lock-on targets (`target_set`/`target_remove`/`target_istarget`/`target_getarray`, at most 32) feed the Javelin and Stinger scripts; `target_isinrect`/`target_isincircle` project the target onto the player's screen (640 wide at the given fov). Each target with a shader is drawn as a constant-size on-screen marker unless it is hidden from that player; the off-screen shader is not drawn. `linktoblendtotag` links onto the tag (no ease). Objectives follow retail (`objectives/campaign.rs`): text, up to eight
    positions (`objective_additionalposition`), pointer text and entity offset per
    objective; `objective_current` makes the listed ones current (others active).
    Only current objectives show on the compass and as on-screen markers

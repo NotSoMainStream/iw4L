@@ -10,13 +10,14 @@ pub(crate) enum Mode {
     NoGravity,
     NoClip,
     PointRelative,
+    AngleDeltas,
 }
 
 impl Mode {
     pub(super) fn uses_root_motion(self) -> bool {
         matches!(
             self,
-            Self::Gravity | Self::ZOnly | Self::NoGravity | Self::NoClip
+            Self::Gravity | Self::ZOnly | Self::NoGravity | Self::NoClip | Self::AngleDeltas
         )
     }
 }
@@ -66,12 +67,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             "zonly_physics" => Mode::ZOnly,
             "nogravity" => Mode::NoGravity,
             "nophysics" => Mode::NoClip,
-            "angle deltas" => {
-                return Err(format!(
-                    "actor animmode '{}' physics is not implemented",
-                    text(args, 0)?
-                ));
-            }
+            "angle deltas" => Mode::AngleDeltas,
             name => return Err(format!("unknown actor animmode '{name}'")),
         };
         let clear_path = args.len() < 2 || super::super::args::int(args, 1)? != 0;

@@ -895,7 +895,9 @@ fn register_entities(registry: &mut NativeRegistry) {
             let classname = string(args, 0)?;
             let origin = vector(args, 1)?;
             let flags = optional(args, 2, int)?.unwrap_or(0);
-            if !matches!(
+            let campaign = runtime(world).profile == asset_core::RuntimeProfile::Campaign;
+            let weapon = campaign && classname.starts_with("weapon_");
+            if !weapon && !matches!(
                 classname.as_str(),
                 "script_origin"
                     | "script_model"
@@ -932,6 +934,10 @@ fn register_entities(registry: &mut NativeRegistry) {
             entity.presence = presence;
             if let Some(number) = number {
                 entity.number = number;
+            }
+            if weapon && let Err(error) = super::super::weapons::items::place(world, id, &classname) {
+                world.round_script.delete_entity(id);
+                return Err(error);
             }
             Ok(Value::Object(id))
         },
@@ -1124,10 +1130,12 @@ fn set_aim_assist(world: &mut World, receiver: &Value, enabled: bool) -> Result<
         return Err("aim assist: requires campaign entity contract".into());
     }
     let entity = runtime.entities.get_mut(&id).unwrap();
-    if !matches!(
-        entity.classname.as_ref(),
-        "script_model" | "script_brushmodel"
-    ) {
+    if entity.kind != EntityKind::Vehicle
+        && !matches!(
+            entity.classname.as_ref(),
+            "script_model" | "script_brushmodel"
+        )
+    {
         return Err("aim assist: entity is not a script mover".into());
     }
     entity.aim_assist = enabled;
@@ -1199,17 +1207,6 @@ fn register_appearance(registry: &mut NativeRegistry) {
             e.hidden_from = 0;
         })
     }
-    fn visibility_and_solidity(
-        world: &mut World,
-        receiver: &Value,
-        hidden: bool,
-    ) -> Result<Value, String> {
-        with_entity(world, receiver, |e| {
-            e.hidden = hidden;
-            e.shown_to = 0;
-            e.solid = !hidden;
-        })
-    }
     entity_methods!(registry, result;
         "hide" => |world, receiver, _| visibility(world, receiver, true),
         "show" => |world, receiver, _| visibility(world, receiver, false),
@@ -1223,8 +1220,8 @@ fn register_appearance(registry: &mut NativeRegistry) {
         },
         "solid" => |world, receiver, _| with_entity(world, receiver, |e| e.solid = true),
         "notsolid" => |world, receiver, _| with_entity(world, receiver, |e| e.solid = false),
-        "invisiblenotsolid" => |world, receiver, _| visibility_and_solidity(world, receiver, true),
-        "visiblesolid" => |world, receiver, _| visibility_and_solidity(world, receiver, false),
+        "invisiblenotsolid" => |world, receiver, _| with_entity(world, receiver, |e| e.solid = false),
+        "visiblesolid" => |world, receiver, _| with_entity(world, receiver, |e| e.solid = true),
         "setcontents" => |world, receiver, args| {
             let contents = int(args, 0)?;
             let mut previous = 0;

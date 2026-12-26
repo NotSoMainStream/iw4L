@@ -10,6 +10,7 @@ pub(crate) const DAMAGE: &str = "maps/mp/gametypes/_callbacksetup::codecallback_
 
 mod engine;
 pub(crate) mod flight;
+pub use flight::feel;
 pub(super) mod physics;
 mod road;
 mod wheels;

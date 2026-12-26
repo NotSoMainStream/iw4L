@@ -39,6 +39,9 @@ pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
     registry.register(crate::CommandSpec::new("apache").usage(
         "apache — spawn and fly the Chopper Gunner Apache; melee enters its gunner view; repeat to remove it (needs cheats)",
     ));
+    registry.register(
+        crate::CommandSpec::new("helifeel").usage(sim::script::host::vehicles::feel::USAGE),
+    );
     if registry.resolve("god").is_none() {
         registry.register(
             crate::CommandSpec::new("god").usage("god — toggle invincibility (needs cheats)"),
@@ -237,6 +240,14 @@ pub(crate) fn route_debug_move_commands(
                     continue;
                 }
                 console.echo_line("littlebird: queued toggle");
+            }
+            "helifeel" => {
+                if require_cheats(net, console, "helifeel") {
+                    console.echo_line(match sim::script::host::vehicles::feel::order(&cmd.args) {
+                        Ok(feel) => format!("helifeel: {feel}"),
+                        Err(error) => format!("helifeel: {error}"),
+                    });
+                }
             }
             "probe" => {
                 if require_cheats(net, console, "probe") {

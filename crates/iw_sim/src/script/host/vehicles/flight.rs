@@ -3,10 +3,11 @@ use crate::bullet_collision::PartSelection;
 use crate::match_state::ScriptControls;
 use crate::script::host::players::links::{self, GroundReference};
 use crate::script::host::players::{self, LinkView, PlayerLink, PlayerSlot};
-use crate::script::host::{audio, guidance, hud, presence, turrets, weapons};
+use crate::script::host::{audio, guidance, hud, natives, presence, turrets, weapons};
 use glam::Vec3;
 use playerstate_iw4::buttons;
 
+pub mod feel;
 pub(crate) mod gunner;
 pub(crate) mod missiles;
 
@@ -107,6 +108,8 @@ pub(crate) struct Airframe {
     guns: [Option<u64>; 2],
     trigger: bool,
     racks: missiles::Racks,
+    loose: bool,
+    trail: Vec3,
 }
 
 impl Airframe {
@@ -578,6 +581,8 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
                 guns: [None; 2],
                 trigger: false,
                 racks: missiles::Racks::default(),
+                loose: false,
+                trail: Vec3::ZERO,
             }),
             ..Heli::default()
         }),
@@ -689,6 +694,7 @@ fn equip(world: &mut World, id: u64, model: &str) -> Result<Airframe, String> {
     frame.turret = turret;
     frame.guns = guns;
     frame.racks = racks;
+    frame.loose = rank == Some(0);
     Ok(*frame)
 }
 
@@ -1141,8 +1147,8 @@ fn stick(world: &World, vehicle: u64) -> Option<Stick> {
     })
 }
 
-fn steer(velocity: Vec3, stick: Option<Stick>) -> Vec3 {
-    let (planar, climb) = match stick {
+fn steer(velocity: Vec3, stick: Option<Stick>) -> (Vec3, feel::Push) {
+    let (hold, planar, climb) = match stick {
         Some(stick) => {
             let (forward, right, _) = math_iw4::angle_vectors([0.0, stick.course, 0.0]);
             let speed = if stick.boost {
@@ -1153,14 +1159,20 @@ fn steer(velocity: Vec3, stick: Option<Stick>) -> Vec3 {
             let wanted = (Vec3::from_array(forward) * stick.forward
                 + Vec3::from_array(right) * stick.right)
                 .clamp_length_max(1.0);
-            (wanted * speed, stick.climb * CLIMB_SPEED)
+            (wanted, wanted * speed, stick.climb * CLIMB_SPEED)
         }
-        None => (Vec3::ZERO, -UNPILOTED_SINK),
+        None => (Vec3::ZERO, Vec3::ZERO, -UNPILOTED_SINK),
     };
     let level = velocity.with_z(0.0);
-    let level = level + (planar - level).clamp_length_max(ACCEL * TICK_S);
+    let change = (planar - level).clamp_length_max(ACCEL * TICK_S);
     let step = CLIMB_ACCEL * TICK_S;
-    level.with_z(velocity.z + (climb - velocity.z).clamp(-step, step))
+    let climbing = velocity.z + (climb - velocity.z).clamp(-step, step);
+    let push = feel::Push {
+        hold,
+        pull: change / (ACCEL * TICK_S),
+        pace: (level.length() / CRUISE_SPEED).min(1.0),
+    };
+    ((level + change).with_z(climbing), push)
 }
 
 fn turn(angle: &mut f32, speed: &mut f32, target: f32, limits: [f32; 3]) {
@@ -1202,6 +1214,8 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     let mut frame = heli.flight.ok_or("vehicle has no flight model")?;
     let mut angular = heli.angle_vel;
     let mut velocity = Vec3::from_array(heli.velocity);
+    let feel = feel::of(&frame);
+    let seconds = players::now_ms(world) as f32 / 1000.0;
 
     let start = origin + rotated(center, angles);
     if frame.view == View::Door {
@@ -1214,18 +1228,25 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
             stick.course = angles[1];
         }
     } else if let Some(yaw) = stick.and_then(|stick| stick.yaw) {
-        turn(&mut angles[1], &mut angular[1], yaw, YAW_LIMITS);
+        match feel {
+            Some(feel) => feel.swing_yaw(&mut angles[1], &mut angular[1], yaw),
+            None => turn(&mut angles[1], &mut angular[1], yaw, YAW_LIMITS),
+        }
         if let Some(stick) = &mut stick {
             stick.course = angles[1];
         }
     } else {
         angular[1] = 0.0;
     }
-    velocity = steer(velocity, stick);
+    let (steered, push) = steer(velocity, stick);
+    velocity = steered;
     if start.z >= frame.ceiling {
         velocity.z = velocity.z.min(0.0);
     }
 
+    let drift = feel
+        .filter(|_| stick.is_some() && !frame.grounded)
+        .map_or(Vec3::ZERO, |feel| feel.bob(seconds));
     let mut at = start;
     let mut left = TICK_S;
     frame.grounded = false;
@@ -1233,7 +1254,7 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
         if left <= f32::EPSILON {
             break;
         }
-        let end = at + velocity * left;
+        let end = at + (velocity + drift) * left;
         let trace = sweep_hull(world, at, end, half, exclude);
         if trace.startsolid != 0 {
             velocity = Vec3::ZERO;
@@ -1259,17 +1280,31 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     let lean = if frame.grounded {
         [0.0; 2]
     } else {
-        let mut lean = tilt(velocity, angles[1]);
+        let mut lean = match feel {
+            Some(feel) => feel.lean(push, angles, angular[1]),
+            None => tilt(velocity, angles[1]),
+        };
         let nose_down = stick.map_or(0.0, |stick| stick.nose_down);
-        if nose_down > lean[0] {
+        let braking = feel.is_some() && nose_down <= 0.0;
+        if nose_down > lean[0] && !braking {
             let below = at - Vec3::Z * AIM_TILT_CLEARANCE;
             let room = sweep_hull(world, at, below, half, exclude).fraction;
             lean[0] = lean[0].max(nose_down * room);
         }
         lean
     };
-    turn(&mut angles[0], &mut angular[0], lean[0], PITCH_LIMITS);
-    turn(&mut angles[2], &mut angular[2], lean[1], ROLL_LIMITS);
+    match feel.filter(|_| !frame.grounded) {
+        Some(feel) => {
+            let [nose, _, roll] = feel.sway(seconds, push.pace);
+            feel.swing_nose(&mut angles[0], &mut angular[0], lean[0] + nose);
+            feel.swing_roll(&mut angles[2], &mut angular[2], lean[1] + roll);
+        }
+        None => {
+            turn(&mut angles[0], &mut angular[0], lean[0], PITCH_LIMITS);
+            turn(&mut angles[2], &mut angular[2], lean[1], ROLL_LIMITS);
+        }
+    }
+    frame.trail = feel.map_or(Vec3::ZERO, |feel| feel.trail(frame.trail, push.pull));
     let next = at - rotated(center, angles);
     if !next.is_finite() || !velocity.is_finite() || !angles.into_iter().all(f32::is_finite) {
         return Err("helicopter flight produced non-finite motion".into());
@@ -1307,10 +1342,13 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
     let carrier_yaw = airframe_mut(world, id)
         .and_then(|frame| frame.turret.as_mut())
         .map(|gun| std::mem::replace(&mut gun.carrier_yaw, angles[1]));
-    let roll = if inside.is_some() && !gunning && !door {
+    let feel = frame.and_then(|frame| feel::of(&frame));
+    let roll = if gunning || door {
+        0.0
+    } else if inside.is_some() {
         angles[2]
     } else {
-        0.0
+        feel.map_or(0.0, |feel| feel.chase_roll(angles[2]))
     };
     let seated = math_iw4::angles_to_axis(angles).map(Vec3::from_array);
     let focus = origin + rotated(center, angles) + Vec3::Z * half.z * CAMERA_HEIGHTS;
@@ -1339,7 +1377,8 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
         view[1],
         roll,
     ];
-    let back = focus - Vec3::from_array(math_iw4::angle_vectors(angles).0) * distance;
+    let trail = frame.map_or(Vec3::ZERO, |frame| frame.trail);
+    let back = focus + trail - Vec3::from_array(math_iw4::angle_vectors(angles).0) * distance;
     let trace = sweep(
         world,
         focus,
@@ -1400,6 +1439,9 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
     for gun in frame.guns.into_iter().flatten() {
         let aim = bore(turrets::muzzle(world, gun), target, nose);
         firing |= turrets::drive(world, gun, id, pilot, aim, trigger, flash_hidden_from)?;
+    }
+    if firing && let Some(feel) = feel::of(&frame) {
+        feel.shake(world, pilot);
     }
     if let Some(entity) = world.round_script.entities.get_mut(&id) {
         entity.loop_sound = if trigger && frame.door_gun() {

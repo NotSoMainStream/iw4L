@@ -7,7 +7,7 @@ const LABEL_DROP: f32 = 76.0;
 
 #[derive(Debug)]
 struct Kind {
-    weapon: &'static str,
+    weapons: &'static [&'static str],
     label: &'static str,
     tags: [&'static str; 2],
     interval_ms: i32,
@@ -15,7 +15,7 @@ struct Kind {
 }
 
 const LITTLE_BIRD: [Kind; 1] = [Kind {
-    weapon: "littlebird_ffar",
+    weapons: &["littlebird_ffar"],
     label: "Rockets",
     tags: ["tag_missile_left", "tag_missile_right"],
     interval_ms: 250,
@@ -24,14 +24,14 @@ const LITTLE_BIRD: [Kind; 1] = [Kind {
 
 const GUNSHIP: [Kind; 2] = [
     Kind {
-        weapon: "cobra_ffar_mp",
+        weapons: &["cobra_ffar_mp"],
         label: "Rockets",
         tags: ["tag_flash_3", "tag_flash_22"],
         interval_ms: 200,
         guided: false,
     },
     Kind {
-        weapon: "harrier_ffar_mp",
+        weapons: &["apache_hellfire", "harrier_ffar_mp"],
         label: "Hellfire: laser guided",
         tags: ["tag_flash_2", "tag_flash_11"],
         interval_ms: 1000,
@@ -70,7 +70,10 @@ impl Racks {
 pub(super) fn load(world: &mut World, id: u64, gunship: bool) -> Racks {
     let kinds: &'static [Kind] = if gunship { &GUNSHIP } else { &LITTLE_BIRD };
     let mut racks = kinds.iter().filter_map(|kind| {
-        let weapon = crate::script_player::weapon_named(world, kind.weapon).ok()?;
+        let weapon = kind
+            .weapons
+            .iter()
+            .find_map(|name| crate::script_player::weapon_named(world, name).ok())?;
         world.missile_launch_facts(weapon)?;
         presence::tag_world(world, id, kind.tags[0])?;
         Some(Rack { weapon, kind })

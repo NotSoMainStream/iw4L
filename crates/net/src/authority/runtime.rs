@@ -160,6 +160,15 @@ pub(crate) fn advance_authority_clock(net: &mut NetState) {
 
 pub(crate) fn ingress_authority(frame: &FrameState, net: &mut NetState) {
     if frame.role.runs_client() {
+        if net
+            .authority_world
+            .as_ref()
+            .is_some_and(|world| world.0.runtime_profile() == asset_core::RuntimeProfile::Campaign)
+        {
+            net.reliable_hub
+                .queue_mut(net.local_present_client.0)
+                .widen_for_solo();
+        }
         net.reliable_hub
             .ack(net.local_present_client.0, net.client_reliable_ack.0);
     }

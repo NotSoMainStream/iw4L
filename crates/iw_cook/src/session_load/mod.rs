@@ -20,6 +20,7 @@ use asset_world::{ClipCollision, WorldDraw};
 
 pub use asset_world::WorldDrawPolicy;
 
+mod addon;
 mod atlas_worlds;
 mod characters;
 mod cockpits;

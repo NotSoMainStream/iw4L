@@ -6,23 +6,27 @@ struct Loan {
     name: &'static str,
     lender: &'static str,
     localized: Option<&'static str>,
-    borrowers: &'static [&'static str],
     vehicle: &'static str,
     models: &'static [&'static str],
     weapons: &'static [&'static str],
-    missile_sounds: &'static [(&'static str, &'static str)],
+    missiles: &'static [Missile],
     sounds: &'static [&'static str],
     strings: &'static [(&'static str, &'static str)],
 }
 
+struct Missile {
+    weapon: &'static str,
+    sounds_from: &'static str,
+    name: &'static str,
+}
+
 type Localized = (asset_audio::SoundCatalog, asset_game::LocalizeCatalog);
 
-const LOANS: [Loan; 3] = [
+const LOANS: [Loan; 2] = [
     Loan {
         name: "Little Bird",
         lender: "boneyard",
         localized: None,
-        borrowers: &["trainer"],
         vehicle: "littlebird",
         models: &[
             "vehicle_little_bird_armed",
@@ -34,7 +38,7 @@ const LOANS: [Loan; 3] = [
             "minigun_littlebird",
             "littlebird_ffar",
         ],
-        missile_sounds: &[],
+        missiles: &[],
         sounds: &[
             "littlebird_gatling_spinup",
             "littlebird_gatling_cooldown",
@@ -43,26 +47,17 @@ const LOANS: [Loan; 3] = [
         strings: &[],
     },
     Loan {
-        name: "Little Bird rockets",
-        lender: "boneyard",
-        localized: None,
-        borrowers: &["gulag"],
-        vehicle: "",
-        models: &[],
-        weapons: &["littlebird_ffar"],
-        missile_sounds: &[],
-        sounds: &[],
-        strings: &[],
-    },
-    Loan {
         name: "Chopper Gunner Apache",
         lender: "common_mp",
         localized: Some("localized_common_mp"),
-        borrowers: &["trainer", "boneyard", "roadkill", "gulag"],
         vehicle: "cobra_minigun_mp",
         models: &["vehicle_apache_mp"],
-        weapons: &["cobra_player_minigun", "cobra_ffar", "harrier_ffar"],
-        missile_sounds: &[("remotemissile_projectile", "harrier_ffar")],
+        weapons: &["cobra_player_minigun", "cobra_ffar", "apache_hellfire"],
+        missiles: &[Missile {
+            weapon: "harrier_ffar",
+            sounds_from: "remotemissile_projectile",
+            name: "apache_hellfire",
+        }],
         sounds: &[],
         strings: &[
             ("localized_common_mp", "AC130_HUD_WEAPON_25MM"),
@@ -90,11 +85,7 @@ pub(super) fn start(
     };
     LOANS
         .iter()
-        .filter(|loan| {
-            loan.borrowers
-                .iter()
-                .any(|borrower| zone.eq_ignore_ascii_case(borrower))
-        })
+        .filter(|loan| !zone.eq_ignore_ascii_case(loan.lender))
         .map(|loan| {
             let zone = zone.to_owned();
             let localized = loan
@@ -199,9 +190,9 @@ fn trim(
     }
 
     let weapons = &mut assets.weapons.weapons;
-    for (donor, missile) in loan.missile_sounds {
-        if !weapons.copy_missile_sounds(donor, missile) {
-            return Err(format!("no {donor} sounds for {missile}"));
+    for missile in loan.missiles {
+        if !weapons.rework_missile(missile.weapon, missile.sounds_from, missile.name) {
+            return Err(format!("{} is missing", missile.weapon));
         }
     }
     weapons.retain_assets(

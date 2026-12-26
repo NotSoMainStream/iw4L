@@ -249,6 +249,7 @@ pub struct FlatVmRows {
     pub fault: Option<Fault>,
     pub(crate) fault_reported: bool,
     pub(crate) errors: BTreeMap<(String, String), u64>,
+    pub(super) step_errors: (i64, usize),
     /// Deleted objects keep their fields until the end of their deletion frame.
     pub(crate) dead: std::collections::BTreeSet<u64>,
     pub(crate) dying: Vec<u64>,

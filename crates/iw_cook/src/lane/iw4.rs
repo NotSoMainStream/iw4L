@@ -307,6 +307,14 @@ impl Iw4Lane {
             stage.fail();
             let dm_spawns = dm_spawn_points(&stream);
 
+            let triggers = asset_world::trigger_models(&stream);
+            let collision = clip.or_else(|| {
+                (!triggers.is_empty()).then(|| asset_world::ClipCollision {
+                    trigger_models: triggers,
+                    ..Default::default()
+                })
+            });
+
             let arena_bytes = memory.total_bytes();
             drop(memory);
             return LoadedWorld {
@@ -325,10 +333,11 @@ impl Iw4Lane {
                     film_vision,
                     film_visions,
                     createart_name,
+                    map_xmodel_scene_assets: map_xmodels.into_scene_assets(),
                     policy: WorldDrawPolicy::iw4(),
                     ..PreparedWorld::empty(WorldDrawPolicy::iw4())
                 },
-                collision: clip,
+                collision,
                 spawns: dm_spawns,
                 bodies,
                 fpv_meshes,

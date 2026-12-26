@@ -5,7 +5,7 @@ use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
 
 pub(crate) type Entities = Vec<Vec<(String, String)>>;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CookedEntityData {
     pub rows: Entities,
     pub asset_names: std::collections::BTreeSet<String>,

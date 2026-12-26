@@ -53,6 +53,9 @@ impl DerefMut for SimWorld {
 }
 
 impl SimWorld {
+    pub fn runtime_profile(&self) -> asset_core::RuntimeProfile {
+        self.round_script.profile
+    }
     pub fn campaign_reload_request(&self) -> Option<crate::CampaignReloadRequest> {
         self.campaign_reload.as_ref()?.request
     }

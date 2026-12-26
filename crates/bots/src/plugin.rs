@@ -505,11 +505,15 @@ fn prepare_navigation(
     let Some(world) = net.authority_world.as_ref() else {
         return;
     };
-    if refresh_nav(
-        &world.0,
-        &mut bots.nav,
-        load.and_then(|state| state.process.as_ref()),
-    ) {
+    let bots_play = world.0.runtime_profile() != asset_core::RuntimeProfile::Campaign
+        || !bots.roster.bots.is_empty();
+    if !bots_play
+        || refresh_nav(
+            &world.0,
+            &mut bots.nav,
+            load.and_then(|state| state.process.as_ref()),
+        )
+    {
         frame.bot_navigation_ready.0.state = frame::ReadinessState::Ready;
     }
 }

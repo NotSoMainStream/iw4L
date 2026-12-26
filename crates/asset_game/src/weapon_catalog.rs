@@ -693,7 +693,7 @@ impl WeaponBuild {
         self.registry.revision = mint_weapon_revision();
     }
 
-    pub fn copy_missile_sounds(&mut self, donor: &str, missile: &str) -> bool {
+    pub fn rework_missile(&mut self, missile: &str, sounds_from: &str, name: &str) -> bool {
         let row = |name: &str| {
             self.registry
                 .rows
@@ -702,7 +702,7 @@ impl WeaponBuild {
                 .position(|row| row.name.eq_ignore_ascii_case(name))
                 .map(|index| index + 1)
         };
-        let (Some(donor), Some(missile)) = (row(donor), row(missile)) else {
+        let (Some(donor), Some(missile)) = (row(sounds_from), row(missile)) else {
             return false;
         };
         let sounds = self.registry.rows[donor].sounds.clone();
@@ -713,6 +713,9 @@ impl WeaponBuild {
         row.sounds.proj_ignition_sound = sounds.proj_ignition_sound;
         row.sounds.proj_explosion = sounds.proj_explosion;
         row.preparation.declare_sound_hints(&row.sounds);
+        row.name = name.to_owned();
+        row.native_script_name = name.to_owned();
+        self.registry.rebuild_name_maps();
         true
     }
 

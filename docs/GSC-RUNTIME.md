@@ -59,8 +59,12 @@ authored `info_player_start` points, creates the player and allied sentient, the
 starts `maps/<mission>::main`. Local input waits for presentation admission.
 Engine startup loads species animation hooks, authored actor types and traversal
 scripts from path nodes, verifies required labels, and runs type precaches and
-spawn hooks in entity context. Unimplemented natives remain explicit execution
-faults when reached; compiling the mission does not establish complete support.
+spawn hooks in entity context. An unimplemented native is reported once
+as a script error when reached and yields undefined, so the mission goes on; in
+multiplayer it stays an execution fault. A campaign thread that makes a thousand
+errors without waiting is ended as a runaway loop, and once one script step has
+made twenty thousand, every thread that makes another is ended. Compiling the
+mission does not establish complete support.
 
 Actor slots, sentients, spawners, path nodes and animation controllers have typed
 owners in the simulation. Actor and sentient allocation is bounded; failure

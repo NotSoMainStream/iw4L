@@ -310,6 +310,35 @@ impl ScriptSources {
         self.entity_text = None;
     }
 
+    pub(crate) fn add_entities(&mut self, other: &mut Self, first_trigger: usize) -> bool {
+        let (Some(own), Some(added)) = (&mut self.entities, other.entities.take()) else {
+            return false;
+        };
+        let crate::cooked_entities::CookedEntityData {
+            mut rows,
+            asset_names,
+        } = std::sync::Arc::unwrap_or_clone(added);
+        let is_world = |row: &Vec<(String, String)>| {
+            row.iter().any(|(key, value)| {
+                key.eq_ignore_ascii_case("classname") && value.eq_ignore_ascii_case("worldspawn")
+            })
+        };
+        rows.retain(|row| !is_world(row));
+        for (key, value) in rows.iter_mut().flatten() {
+            if key.eq_ignore_ascii_case("model")
+                && let Some(trigger) = value.strip_prefix('?')
+                && let Ok(trigger) = trigger.parse::<usize>()
+            {
+                *value = format!("?{}", first_trigger + trigger);
+            }
+        }
+        let own = std::sync::Arc::make_mut(own);
+        own.rows.extend(rows);
+        own.asset_names.extend(asset_names);
+        self.entity_text = None;
+        true
+    }
+
     /// Keep authored text only until a foreign-family cook policy consumes it.
     pub fn set_entities_for_policy(&mut self, entities: String) {
         self.entities = Some(std::sync::Arc::new(crate::cooked_entities::load(&entities)));

@@ -20,6 +20,8 @@ pub use table::ScriptTable;
 /// Instructions one resumed thread may run before it is killed as a runaway loop.
 /// Level startup runs in one frame and needs over a million on the larger maps.
 pub(super) const INSTRUCTION_BUDGET: usize = 16 * 1_000_000;
+const CAMPAIGN_ERROR_COST: usize = INSTRUCTION_BUDGET / 1_000;
+const CAMPAIGN_STEP_ERRORS: usize = 20_000;
 
 pub(crate) fn take_signals(world: &mut World) -> Vec<Arc<str>> {
     std::mem::take(&mut world.round_script.vm.signals)
@@ -1662,7 +1664,8 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
                     .clone()
             })
             .collect();
-        if terminal(&fault.message) {
+        let campaign = world.round_script.profile == asset_core::RuntimeProfile::Campaign;
+        if terminal(&fault.message, campaign) {
             world.round_script.vm.fault = Some(fault);
             break;
         }
@@ -1676,6 +1679,18 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
             thread.stack.clear();
             thread.state = ThreadState::Complete;
             break;
+        }
+        if campaign {
+            let step = &mut world.round_script.vm.step_errors;
+            if step.0 != now {
+                *step = (now, 0);
+            }
+            step.1 += 1;
+            budget = if step.1 > CAMPAIGN_STEP_ERRORS {
+                0
+            } else {
+                budget.saturating_sub(CAMPAIGN_ERROR_COST)
+            };
         }
         // The failed operation leaves undefined in place of
         // its results and the thread carries on.
@@ -1729,8 +1744,8 @@ fn stack_effect(op: &Op) -> (usize, usize) {
     }
 }
 
-fn terminal(message: &str) -> bool {
-    message.starts_with("unimplemented native: ")
+fn terminal(message: &str, campaign: bool) -> bool {
+    (message.starts_with("unimplemented native: ") && !campaign)
         || message.starts_with("invalid IR")
         || message.contains("identifier exhausted")
         || message == "vehicle pool exhausted"

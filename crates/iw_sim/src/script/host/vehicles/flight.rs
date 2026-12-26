@@ -21,8 +21,10 @@ const TILT_LIMITS: [f32; 3] = [45.0, 90.0, 60.0];
 const MAX_TILT: f32 = 20.0;
 const CEILING: f32 = 6000.0;
 const HULL_HALF_WIDTH: f32 = 72.0;
-const SPAWN_STEP: f32 = 32.0;
-const SPAWN_STEPS: usize = 48;
+const SPAWN_HEIGHT: f32 = 300.0;
+const SEATED_SPAWN_HEIGHT: f32 = 8.0;
+const SEATED_SPAWN_STEP: f32 = 32.0;
+const SEATED_SPAWN_STEPS: usize = 48;
 const BOARD_MARGIN: f32 = 70.0;
 const EXIT_DISTANCE: f32 = 120.0;
 const EXIT_CLEARANCE: f32 = 40.0;
@@ -389,7 +391,7 @@ pub(crate) fn reserve_seat(world: &mut World, client: u32, link: PlayerLink) -> 
         .players
         .get(&client)
         .is_some_and(|slot| slot.piloting.is_some());
-    if !flying || mission_ride(world, &link).is_none() {
+    if !flying {
         return Some(link);
     }
     let slot = world.round_script.players.get_mut(&client)?;
@@ -560,7 +562,7 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
     let Value::Object(id) = vehicle else {
         return Err("helicopter allocation did not return an entity".into());
     };
-    let placed = place(world, id, Vec3::from_array(ps.origin));
+    let placed = place(world, id, client, Vec3::from_array(ps.origin));
     if let Err(error) = placed {
         world.round_script.delete_entity(id);
         return Err(error);
@@ -674,15 +676,20 @@ fn seat(world: &mut World, id: u64) -> Result<Vec3, String> {
     Ok(origin + rotated(center, angles) - Vec3::Z * SEAT_BELOW_CENTER)
 }
 
-fn place(world: &mut World, id: u64, feet: Vec3) -> Result<(), String> {
+fn place(world: &mut World, id: u64, client: u32, feet: Vec3) -> Result<(), String> {
     let (center, half) = hull(world, id)?;
     let angles = pose(world, id).1;
     let offset = rotated(center, angles);
     let exclude = owner(world, id);
-    let at = (0..SPAWN_STEPS)
-        .map(|step| feet + Vec3::Z * (half.z + 8.0 + step as f32 * SPAWN_STEP))
+    let (lowest, steps) = if seated_on(world, client).is_some() {
+        (SEATED_SPAWN_HEIGHT, SEATED_SPAWN_STEPS)
+    } else {
+        (SPAWN_HEIGHT, 1)
+    };
+    let at = (0..steps)
+        .map(|step| feet + Vec3::Z * (half.z + lowest + step as f32 * SEATED_SPAWN_STEP))
         .find(|at| sweep_hull(world, *at, *at, half, exclude).startsolid == 0)
-        .ok_or("no room for a helicopter here; move into the open")?;
+        .ok_or("no room above you; move to a clear area")?;
     world
         .round_script
         .set_object_field(id, "origin", Value::Vector((at - offset).to_array()));
@@ -698,9 +705,6 @@ fn can_board(world: &mut World, client: u32) -> Result<(), String> {
     if !alive(world, client) {
         return Err("you must be alive".into());
     }
-    if seated_on(world, client).is_some() {
-        return Ok(());
-    }
     let slot = world
         .round_script
         .players
@@ -709,8 +713,8 @@ fn can_board(world: &mut World, client: u32) -> Result<(), String> {
     let walking = world
         .player(crate::ClientId(client))
         .is_some_and(|ps| ps.pm_type == 0);
-    if slot.link.is_some() || !walking {
-        return Err("the mission or noclip is controlling you right now".into());
+    if slot.link.is_none() && !walking {
+        return Err("noclip or the mission is moving you right now".into());
     }
     Ok(())
 }

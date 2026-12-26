@@ -1185,6 +1185,10 @@ fn preflight_match_install(
         script_dvars.push(("xblive_privatematch".into(), "1".into()));
     }
     script_dvars.push(("mapname".into(), zone.to_owned()));
+    if profile == asset_core::RuntimeProfile::Campaign && zone.starts_with("so_") {
+        script_dvars.push(("specialops".into(), "1".into()));
+        script_dvars.push(("g_specialops".into(), "1".into()));
+    }
     script_dvars.push(("g_gametype".into(), gametype.to_owned()));
     script_dvars.push(("sv_maxclients".into(), "18".into()));
     for (name, value) in rules.map_or(&[][..], |rules| &rules.0) {

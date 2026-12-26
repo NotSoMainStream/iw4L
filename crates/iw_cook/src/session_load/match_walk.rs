@@ -97,6 +97,20 @@ pub async fn load_prepared_match_with_atlas(
     games: Option<asset_transport::GamesRoot>,
     requested_zone: &str,
 ) -> MatchLoadOutcome {
+    let zone_name = zone_ff
+        .as_ref()
+        .ok()
+        .and_then(|path| path.file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or(String::new());
+    let addon = zone_ff
+        .as_ref()
+        .ok()
+        .and_then(|path| super::addon::find(path));
+    let zone_ff = match &addon {
+        Some(addon) => Ok(addon.base.clone()),
+        None => zone_ff,
+    };
     let sound_path = zone_ff.clone();
     let expected_sound_profile = expected_profile.unwrap_or_else(|| {
         if requested_zone.starts_with("mp_") || requested_zone.contains(":mp_") {
@@ -148,14 +162,9 @@ pub async fn load_prepared_match_with_atlas(
     if let Some(error) = atlas_refusal {
         return MatchLoadOutcome::Refused(error);
     }
-    let zone_name = zone_ff
-        .as_ref()
-        .ok()
-        .and_then(|path| path.file_stem())
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or(String::new());
 
     let pack_key = if multiplayer.is_none()
+        && addon.is_none()
         && atlas_zones.is_empty()
         && atlas_regions.is_empty()
         && characters.is_empty()
@@ -406,6 +415,11 @@ pub async fn load_prepared_match_with_atlas(
         }
     };
 
+    if let Some(addon) = &addon
+        && let Err(error) = super::addon::merge(&mut loaded, addon, &progress, &common_film_visions)
+    {
+        return MatchLoadOutcome::Refused(error);
+    }
     if let Some(scene) = &multiplayer {
         if profile != asset_core::RuntimeProfile::Multiplayer {
             return MatchLoadOutcome::Refused(
@@ -518,9 +532,17 @@ pub async fn load_prepared_match_with_atlas(
     let mut lent_effects = Vec::new();
     let mut lent_sounds = Vec::new();
     for task in lent_helicopters {
-        let Some(lent) = task.await else {
+        let Some(mut lent) = task.await else {
             continue;
         };
+        let known: std::collections::BTreeSet<_> = weapons
+            .vehicle_motion()
+            .map(|(name, _)| name.to_ascii_lowercase())
+            .collect();
+        lent.weapons.weapons.retain_assets(
+            |weapon| !matches!(weapons.resolve_index(weapon), Ok(Some(_))),
+            |vehicle| !known.contains(&vehicle.to_ascii_lowercase()),
+        );
         weapons.overlay_authored(lent.weapons.weapons);
         projectile_meshes.absorb(lent.weapons.projectiles);
         common_tracers.absorb_definitions(lent.weapons.tracers);
@@ -772,9 +794,11 @@ pub async fn load_prepared_match_with_atlas(
     fx.set_map_namespace(map_family);
     let destructible_death =
         crate::stamp_match_destructible_death(&xanims, &world.map_xmodel_scene_assets);
-    if profile == asset_core::RuntimeProfile::Campaign
-        && let Ok(path) = &zone_ff
-    {
+    let campaign_zones = zone_ff
+        .iter()
+        .chain(addon.as_ref().map(|addon| &addon.path))
+        .filter(|_| profile == asset_core::RuntimeProfile::Campaign);
+    for path in campaign_zones {
         if let Some(catalog) = &mut campaign_hud {
             match asset_game::load_menu_catalog(path) {
                 Ok(part) => {

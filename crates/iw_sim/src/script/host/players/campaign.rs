@@ -9,12 +9,18 @@ pub(crate) fn initialize(world: &mut World, client: ClientId) -> Result<(), Stri
     if !runtime.players.is_empty() {
         return Err("campaign player already initialized".into());
     }
-    let points: Vec<_> = runtime
-        .entities
-        .iter()
-        .filter(|(_, entity)| entity.classname.as_ref() == "info_player_start")
-        .map(|(id, _)| *id)
-        .collect();
+    let starts = |classname: &str| -> Vec<_> {
+        runtime
+            .entities
+            .iter()
+            .filter(|(_, entity)| entity.classname.as_ref() == classname)
+            .map(|(id, _)| *id)
+            .collect()
+    };
+    let mut points = starts("info_player_start_so");
+    if points.is_empty() {
+        points = starts("info_player_start");
+    }
     if points.is_empty() {
         return Err("campaign map has no info_player_start".into());
     }

@@ -109,7 +109,7 @@ pub(crate) struct Airframe {
     guns: [Option<u64>; 2],
     trigger: bool,
     racks: missiles::Racks,
-    loose: bool,
+    craft: Option<feel::Craft>,
     trail: Vec3,
 }
 
@@ -583,7 +583,7 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
                 guns: [None; 2],
                 trigger: false,
                 racks: missiles::Racks::default(),
-                loose: false,
+                craft: None,
                 trail: Vec3::ZERO,
             }),
             ..Heli::default()
@@ -696,7 +696,10 @@ fn equip(world: &mut World, id: u64, model: &str) -> Result<Airframe, String> {
     frame.turret = turret;
     frame.guns = guns;
     frame.racks = racks;
-    frame.loose = rank == Some(0);
+    frame.craft = match rank {
+        Some(0) => Some(feel::Craft::LittleBird),
+        _ => gunship.then_some(feel::Craft::Apache),
+    };
     Ok(*frame)
 }
 
@@ -802,6 +805,9 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
         ps.link_flags |= playerstate_iw4::LINK_FLAGS_WEAPON_VIEW_ONLY;
     }
     let frame = airframe(world, vehicle);
+    if let Some(frame) = &frame {
+        feel::boarded(frame);
+    }
     let mut pilot = Pilot {
         vehicle,
         boarded_from: seat.is_none().then(|| Vec3::from_array(ps.origin)),
@@ -1151,7 +1157,7 @@ fn stick(world: &World, vehicle: u64) -> Option<Stick> {
     })
 }
 
-fn steer(velocity: Vec3, stick: Option<Stick>) -> (Vec3, feel::Push) {
+fn steer(velocity: Vec3, stick: Option<Stick>, thrust: f32) -> (Vec3, feel::Push) {
     let (hold, planar, climb) = match stick {
         Some(stick) => {
             let (forward, right, _) = math_iw4::angle_vectors([0.0, stick.course, 0.0]);
@@ -1168,12 +1174,13 @@ fn steer(velocity: Vec3, stick: Option<Stick>) -> (Vec3, feel::Push) {
         None => (Vec3::ZERO, Vec3::ZERO, -UNPILOTED_SINK),
     };
     let level = velocity.with_z(0.0);
-    let change = (planar - level).clamp_length_max(ACCEL * TICK_S);
+    let most = ACCEL * thrust * TICK_S;
+    let change = (planar - level).clamp_length_max(most);
     let step = CLIMB_ACCEL * TICK_S;
     let climbing = velocity.z + (climb - velocity.z).clamp(-step, step);
     let push = feel::Push {
         hold,
-        pull: change / (ACCEL * TICK_S),
+        pull: change / most,
         pace: (level.length() / CRUISE_SPEED).min(1.0),
     };
     ((level + change).with_z(climbing), push)
@@ -1242,7 +1249,8 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     } else {
         angular[1] = 0.0;
     }
-    let (steered, push) = steer(velocity, stick);
+    let thrust = feel.map_or(1.0, |feel| feel.thrust);
+    let (steered, push) = steer(velocity, stick, thrust);
     velocity = steered;
     if start.z >= frame.ceiling {
         velocity.z = velocity.z.min(0.0);
@@ -1447,7 +1455,10 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
         let aim = bore(turrets::muzzle(world, gun), target, nose);
         firing |= turrets::drive(world, gun, id, pilot, aim, trigger, flash_hidden_from)?;
     }
-    if firing && let Some(feel) = feel::of(&frame) {
+    let chain_gun = frame.turret.is_some_and(|gun| !gun.door) && !frame.gunning();
+    if (firing || chain_gun && trigger)
+        && let Some(feel) = feel::of(&frame)
+    {
         feel.shake(world, pilot);
     }
     if let Some(entity) = world.round_script.entities.get_mut(&id) {

@@ -1,13 +1,14 @@
 use super::*;
 use std::sync::{Mutex, PoisonError};
 
-pub const USAGE: &str = "helifeel [on | off | reset | <setting> <value>] — show or change how the Little Bird leans and swings (needs cheats)";
+pub const USAGE: &str = "helifeel [littlebird | apache] [on | off | reset | <setting> <value>] — show or change how a helicopter leans and swings; without a name, the one flown last (needs cheats)";
 
 const NOSE_HOLD_SHARE: f32 = 0.65;
 const BANK_HOLD_SHARE: f32 = 0.95;
 const LEAN_PACE: f32 = 0.65;
 const LEAN_SETTLE: f32 = 1.2;
-const BANK_SPEED: f32 = 28.0;
+const BANK_SPEED: f32 = 28.0 / 3.0;
+const TURN_SPEED: f32 = 40.0;
 const SWING_THROUGH: f32 = 25.0;
 const LOOSE_LAG: f32 = 12.0;
 const TIGHTEN: f32 = 1.5;
@@ -29,26 +30,59 @@ pub(super) struct Feel {
     shake: f32,
     trail: f32,
     tilt: f32,
+    pub(super) thrust: f32,
 }
 
-const DEFAULT: Feel = Feel {
-    on: true,
-    follow: 3.0,
-    settle: 0.6,
-    lean: 34.0,
-    nose: 18.0,
-    bank: 0.12,
-    sway: 1.0,
-    shake: 0.12,
-    trail: 60.0,
-    tilt: 0.3,
-};
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Craft {
+    LittleBird,
+    Apache,
+}
 
-static FEEL: Mutex<Feel> = Mutex::new(DEFAULT);
+const NAMES: [&str; 2] = ["littlebird", "apache"];
+
+const DEFAULTS: [Feel; 2] = [
+    Feel {
+        on: true,
+        follow: 3.0,
+        settle: 0.6,
+        lean: 34.0,
+        nose: 18.0,
+        bank: 0.12,
+        sway: 1.0,
+        shake: 0.12,
+        trail: 60.0,
+        tilt: 0.3,
+        thrust: 1.0,
+    },
+    Feel {
+        on: true,
+        follow: 2.4,
+        settle: 0.65,
+        lean: 28.0,
+        nose: 15.0,
+        bank: 0.12,
+        sway: 0.8,
+        shake: 0.12,
+        trail: 75.0,
+        tilt: 0.3,
+        thrust: 0.8,
+    },
+];
+
+struct Hangar {
+    feels: [Feel; 2],
+    flown: usize,
+}
+
+static HANGAR: Mutex<Hangar> = Mutex::new(Hangar {
+    feels: DEFAULTS,
+    flown: 0,
+});
 
 type Setting = (&'static str, f32, f32, fn(&mut Feel) -> &mut f32);
 
-const SETTINGS: [Setting; 9] = [
+const SETTINGS: [Setting; 10] = [
     ("follow", 1.0, 10.0, |feel| &mut feel.follow),
     ("settle", 0.2, 1.5, |feel| &mut feel.settle),
     ("lean", 0.0, 60.0, |feel| &mut feel.lean),
@@ -58,22 +92,33 @@ const SETTINGS: [Setting; 9] = [
     ("shake", 0.0, 1.0, |feel| &mut feel.shake),
     ("trail", 0.0, 200.0, |feel| &mut feel.trail),
     ("tilt", 0.0, 1.0, |feel| &mut feel.tilt),
+    ("thrust", 0.3, 2.0, |feel| &mut feel.thrust),
 ];
 
 pub fn order(args: &[String]) -> Result<String, String> {
-    let mut feel = FEEL.lock().unwrap_or_else(PoisonError::into_inner);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut hangar = HANGAR.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let named = args.first().and_then(|first| {
+        NAMES
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(first))
+    });
+    if named.is_some() {
+        args.remove(0);
+    }
+    let craft = named.unwrap_or(hangar.flown);
+    let feel = &mut hangar.feels[craft];
     match args.as_slice() {
         [] => {}
         ["on"] => feel.on = true,
         ["off"] => feel.on = false,
-        ["reset"] => *feel = DEFAULT,
+        ["reset"] => *feel = DEFAULTS[craft],
         [name, value] => {
             let (name, low, high, field) = SETTINGS
                 .into_iter()
                 .find(|(known, ..)| known.eq_ignore_ascii_case(name))
                 .ok_or(USAGE)?;
-            *field(&mut feel) = value
+            *field(feel) = value
                 .parse()
                 .ok()
                 .filter(|value| (low..=high).contains(value))
@@ -84,15 +129,19 @@ pub fn order(args: &[String]) -> Result<String, String> {
     let mut shown = *feel;
     let values = SETTINGS.map(|(name, .., field)| format!("{name} {}", field(&mut shown)));
     let state = if shown.on { "on" } else { "off" };
-    Ok(format!("{state}   {}", values.join("   ")))
+    Ok(format!("{} {state}   {}", NAMES[craft], values.join("   ")))
 }
 
 pub(super) fn of(frame: &Airframe) -> Option<Feel> {
-    if !frame.loose {
-        return None;
-    }
-    let feel = *FEEL.lock().unwrap_or_else(PoisonError::into_inner);
+    let craft = frame.craft? as usize;
+    let feel = HANGAR.lock().unwrap_or_else(PoisonError::into_inner).feels[craft];
     feel.on.then_some(feel)
+}
+
+pub(super) fn boarded(frame: &Airframe) {
+    if let Some(craft) = frame.craft {
+        HANGAR.lock().unwrap_or_else(PoisonError::into_inner).flown = craft as usize;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -133,7 +182,7 @@ impl Feel {
             target,
             self.follow,
             self.settle,
-            YAW_LIMITS[0],
+            TURN_SPEED * self.follow,
         );
     }
 
@@ -142,7 +191,7 @@ impl Feel {
     }
 
     pub(super) fn swing_roll(&self, angle: &mut f32, speed: &mut f32, target: f32) {
-        self.swing_lean(angle, speed, target, BANK_SPEED);
+        self.swing_lean(angle, speed, target, BANK_SPEED * self.follow);
     }
 
     fn swing_lean(&self, angle: &mut f32, speed: &mut f32, target: f32, max: f32) {

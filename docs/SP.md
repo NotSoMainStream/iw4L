@@ -160,9 +160,9 @@ format facts to stay compatible with, not code.
    `enemy` by the retail threat score (seen 1000 / remembered 500, current-enemy
    bonus, `threatbias` and group bias, nearness within 2500, −150 per other
    attacker, 100 × how much better the target shoots at that range (AI: weapon
-   graph; player: `ai_playerNear/FarAccuracy` × 5); memory 10 s); `createthreatbiasgroup`/`setthreatbiasgroup`/`setignoremegroup`/`setthreatbias` feed it (`ignoreme`/`ignoreall`/`favoriteenemy` too; `setentitytarget` overrides it until `clearentitytarget`); `shoot` rolls the retail `finalaccuracy` (`accuracy` × target
-   `attackeraccuracy` × the weapon's AI-vs-AI/AI-vs-player accuracy graph ×,
-   against players, stance and sideways speed), misses wide on purpose, and fires the actor's weapon through the turret
+   graph; player: `ai_playerNear/FarAccuracy` × 5); memory 10 s); `createthreatbiasgroup`/`setthreatbiasgroup`/`setignoremegroup`/`setthreatbias` feed it (`ignoreme`/`ignoreall`/`favoriteenemy` too; `setentitytarget` overrides it until `clearentitytarget`); `shoot` scales the area of the soldier's
+   bullet spread cone inversely with script `accuracy` (1 leaves it unchanged,
+   0 gives maximum spread). It fires the actor's weapon through the turret
    bullet path, which raises `EV_FIRE_WEAPON` (fire sound, muzzle flash on the
    attached gun's `tag_flash`) for actors, turrets and vehicles alike. Tags of
    attached models answer on the sim side (`gettagorigin`, `muzzle`). Damage

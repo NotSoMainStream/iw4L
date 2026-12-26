@@ -379,6 +379,27 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     );
 }
 
+fn soldier_spread(world: &mut World, id: u64, spread: f32) -> f32 {
+    if world.round_script.actors[&id].species != Species::Human {
+        return spread;
+    }
+    let accuracy = match world.round_script.object_field(id, "accuracy") {
+        Value::Float(value) if value.is_finite() => value,
+        Value::Int(value) => value as f32,
+        _ => return spread,
+    };
+    if accuracy == 1.0 {
+        return spread;
+    }
+    if accuracy <= 0.0 {
+        return 90.0 * (1.0 - f32::EPSILON);
+    }
+    (spread.to_radians().tan() / accuracy.sqrt())
+        .atan()
+        .to_degrees()
+        .min(90.0 * (1.0 - f32::EPSILON))
+}
+
 fn crowded_spread(world: &World, id: u64, spread: f32) -> f32 {
     let runtime = &world.round_script;
     if runtime.actors[&id].no_attacker_accuracy_mod {
@@ -452,6 +473,7 @@ fn shoot(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         return Err("shoot spread must be finite and below 90 degrees".into());
     }
     let spread = if kind == weapon_iw4::FireWeaponKind::Bullet {
+        let spread = soldier_spread(world, id, spread);
         crowded_spread(world, id, sight_spread(world, id, spread))
     } else {
         spread

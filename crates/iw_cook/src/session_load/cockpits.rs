@@ -6,6 +6,7 @@ use asset_world::{MapXModelSceneAsset, MapXModelSceneCatalog};
 use std::{collections::HashMap, io::Read, sync::Arc};
 
 type Point = [f32; 3];
+type Bounds = (Point, Point);
 type Vertex = [u8; GFX_PACKED_VERTEX];
 
 const COLOR: u8 = 2;
@@ -17,7 +18,8 @@ struct Helicopter {
     body: &'static str,
     name: &'static str,
     packed: &'static [u8],
-    replaced: &'static [(Point, Point)],
+    replaced: &'static [(&'static str, &'static [Bounds])],
+    cut: &'static [Bounds],
     pilot: Option<Pilot>,
 }
 
@@ -27,7 +29,7 @@ struct Pilot {
     tag: &'static str,
 }
 
-const HELICOPTERS: [Helicopter; 2] = [
+const HELICOPTERS: [Helicopter; 3] = [
     Helicopter {
         models: &[
             "vehicle_little_bird_armed",
@@ -37,12 +39,16 @@ const HELICOPTERS: [Helicopter; 2] = [
         body: "little_bird_body",
         name: "little_bird_cockpit",
         packed: include_bytes!("../../assets/little_bird_cockpit.z"),
-        replaced: &[
-            ([14.0, 5.0, -61.0], [25.0, 25.0, -38.0]),
-            ([14.0, -25.0, -61.0], [25.0, -5.0, -38.0]),
-            ([19.0, -5.0, -79.0], [78.0, 5.0, -22.0]),
-            ([20.0, -30.0, -75.0], [75.0, 30.0, -40.0]),
-        ],
+        replaced: &[(
+            "little_bird_body",
+            &[
+                ([14.0, 5.0, -61.0], [25.0, 25.0, -38.0]),
+                ([14.0, -25.0, -61.0], [25.0, -5.0, -38.0]),
+                ([19.0, -5.0, -79.0], [78.0, 5.0, -22.0]),
+                ([20.0, -30.0, -75.0], [75.0, 30.0, -40.0]),
+            ],
+        )],
+        cut: &[],
         pilot: None,
     },
     Helicopter {
@@ -50,17 +56,49 @@ const HELICOPTERS: [Helicopter; 2] = [
         body: "vehicle_apache",
         name: "apache_cockpit",
         packed: include_bytes!("../../assets/apache_cockpit.z"),
-        replaced: &[
-            ([31.5, 16.5, -92.0], [96.0, 24.0, -57.0]),
-            ([31.5, -19.0, -92.0], [96.0, -11.5, -57.0]),
-            ([35.0, -8.0, -63.0], [47.5, 12.5, -36.0]),
-            ([42.0, -13.0, -77.5], [89.0, 18.0, -45.0]),
-        ],
+        replaced: &[(
+            "vehicle_apache",
+            &[
+                ([31.5, 16.5, -92.0], [96.0, 24.0, -57.0]),
+                ([31.5, -19.0, -92.0], [96.0, -11.5, -57.0]),
+                ([35.0, -8.0, -63.0], [47.5, 12.5, -36.0]),
+                ([42.0, -13.0, -77.5], [89.0, 18.0, -45.0]),
+            ],
+        )],
+        cut: &[],
         pilot: Some(Pilot {
             material: "cobra_pilot_woodland_lod_sp",
             behind: 76.0,
             tag: "tag_driver",
         }),
+    },
+    Helicopter {
+        models: &["vehicle_blackhawk_minigun_hero"],
+        body: "blackhawk_interior",
+        name: "black_hawk_cockpit",
+        packed: include_bytes!("../../assets/black_hawk_cockpit.z"),
+        replaced: &[
+            (
+                "blackhawk_interior",
+                &[
+                    ([81.5, -26.0, -115.5], [127.0, 27.0, -88.5]),
+                    ([87.0, -42.0, -115.0], [120.5, 42.5, -48.5]),
+                ],
+            ),
+            (
+                "blackhawk_body_low",
+                &[([118.0, -33.0, -82.5], [150.5, 33.0, -53.5])],
+            ),
+            (
+                "blackhawk_panel_glow",
+                &[([82.5, -33.5, -100.0], [132.5, 34.0, -79.0])],
+            ),
+        ],
+        cut: &[
+            ([126.0, -40.5, -93.0], [145.0, 41.5, -72.5]),
+            ([100.0, -10.0, -115.5], [163.5, 11.0, -89.0]),
+        ],
+        pilot: None,
     },
 ];
 
@@ -95,6 +133,11 @@ fn refit(
         let Some(body) = surface_wearing(skel, materials, helicopter.body) else {
             continue;
         };
+        let replaced: Vec<_> = helicopter
+            .replaced
+            .iter()
+            .filter_map(|(worn, parts)| Some((surface_wearing(skel, materials, worn)?.0, *parts)))
+            .collect();
         let pilot = helicopter.pilot.as_ref().and_then(|pilot| {
             let (surface, _) = surface_wearing(skel, materials, pilot.material)?;
             let bone = skel.bone_names.iter().position(|bone| bone == pilot.tag)?;
@@ -107,7 +150,10 @@ fn refit(
         }
         let (parts, material) = cockpit.as_ref().unwrap();
         let skel = models.captured_mut(name).ok_or("model vanished")?;
-        strip(skel, body.0, helicopter.replaced);
+        for (surface, parts) in replaced {
+            strip(skel, surface, parts);
+        }
+        cut(skel, body.0, helicopter.cut);
         if let Some((surface, behind, bone)) = pilot {
             let mesh = take_behind(skel, surface, behind);
             let slot = attach(skel, surface, skel.surface_materials[surface], &mesh);
@@ -205,7 +251,7 @@ fn add_material(
     ))
 }
 
-fn strip(skel: &mut ModelSkel, surface: usize, replaced: &[(Point, Point)]) {
+fn strip(skel: &mut ModelSkel, surface: usize, replaced: &[Bounds]) {
     let (start, count) = skel.surface_index_ranges[surface];
     let range = start..start + count;
     let mut joined = HashMap::new();
@@ -233,7 +279,7 @@ fn strip(skel: &mut ModelSkel, surface: usize, replaced: &[(Point, Point)]) {
         let c = root(&mut parent, c);
         parent[c] = root(&mut parent, a);
     }
-    let mut bounds: HashMap<usize, (Point, Point)> = HashMap::new();
+    let mut bounds: HashMap<usize, Bounds> = HashMap::new();
     for (&corner, &index) in corners.iter().zip(&skel.indices[range.clone()]) {
         let at = skel.positions[index as usize];
         let (low, high) = bounds.entry(root(&mut parent, corner)).or_insert((at, at));
@@ -245,7 +291,7 @@ fn strip(skel: &mut ModelSkel, surface: usize, replaced: &[(Point, Point)]) {
     bounds.retain(|_, (low, high)| {
         replaced
             .iter()
-            .any(|(from, to)| (0..3).all(|axis| low[axis] >= from[axis] && high[axis] <= to[axis]))
+            .any(|space| holds(space, low) && holds(space, high))
     });
     for (triangle, corner) in skel.indices[range]
         .as_chunks_mut::<3>()
@@ -257,6 +303,23 @@ fn strip(skel: &mut ModelSkel, surface: usize, replaced: &[(Point, Point)]) {
             *triangle = [triangle[0]; 3];
         }
     }
+}
+
+fn cut(skel: &mut ModelSkel, surface: usize, spaces: &[Bounds]) {
+    let (start, count) = skel.surface_index_ranges[surface];
+    for triangle in skel.indices[start..start + count].as_chunks_mut::<3>().0 {
+        let corners = triangle.map(|at| skel.positions[at as usize]);
+        if spaces
+            .iter()
+            .any(|space| corners.iter().all(|corner| holds(space, corner)))
+        {
+            *triangle = [triangle[0]; 3];
+        }
+    }
+}
+
+fn holds((from, to): &Bounds, at: &Point) -> bool {
+    (0..3).all(|axis| (from[axis]..=to[axis]).contains(&at[axis]))
 }
 
 fn take_behind(skel: &mut ModelSkel, surface: usize, behind: f32) -> Mesh {

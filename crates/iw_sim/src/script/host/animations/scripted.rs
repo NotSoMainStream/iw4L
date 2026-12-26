@@ -329,12 +329,11 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
         }
         let parent = link
             .as_ref()
-            .map(|link| {
-                super::super::presence::link_parent_pose(world, link)
-                    .ok_or("animscripted parent attachment has no pose")
-            })
-            .transpose()?;
+            .and_then(|link| super::super::presence::link_parent_pose(world, link));
         let runtime = &mut world.round_script;
+        if parent.is_none() {
+            runtime.entities.get_mut(&id).unwrap().linked_to = None;
+        }
         let rate = match runtime.object_field(id, "anglelerprate") {
             Value::Float(v) => v,
             Value::Int(v) => v as f32,
@@ -372,9 +371,7 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
             }
         }
         if let (Some(link), Some(parent)) = (link, parent) {
-            let anchor = link
-                .scripted_parent
-                .ok_or("linked animation has no captured parent frame")?;
+            let anchor = link.scripted_parent.unwrap_or(parent);
             let pose = move_with_parent(origin, math_iw4::angles_to_axis(angles), anchor, parent);
             origin = pose.0;
             angles = math_iw4::axis_to_angles(pose.1);
@@ -390,6 +387,7 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
                 .unwrap();
             link.origin = local_origin;
             link.angles = math_iw4::axis_to_angles(local_axis);
+            link.scripted_parent = Some(anchor);
         }
         runtime.set_object_field(id, "origin", Value::Vector(origin));
         runtime.set_object_field(id, "angles", Value::Vector(angles));

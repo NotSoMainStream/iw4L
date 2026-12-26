@@ -27,8 +27,8 @@ pub use client_view::{
     ScriptWaterSheeting, ViewEffects, VisionChange, is_postfx_dvar,
 };
 pub use events::{
-    EntityEventPayload, EntityEventRecord, EventAudience, EventRecord, PelletFxRecord,
-    SIM_EVENT_ROSTER, SimEvent, SimEventRow, sim_event_is_reliable,
+    EntityEventPayload, EntityEventRecord, EventAudience, EventRecord, FLASH_HIDDEN,
+    PelletFxRecord, SIM_EVENT_ROSTER, SimEvent, SimEventRow, sim_event_is_reliable,
 };
 pub use loadout::{
     CLASS_CATALOG_DEATHSTREAKS, CLASS_CATALOG_PERKS, ClassDef, ClassRejectReason, IW4_CAMOS,
@@ -42,7 +42,7 @@ pub fn class_catalog_perk_name(id: u32) -> Option<&'static str> {
 
 pub use snapshot_meta::{
     ActorGaze, ActorOverlay, ClientSnapshotMeta, DroppedItemAmmo, ItemPickupRecord,
-    PlayerDObjSnapshot, ScriptDvars, SnapshotMeta, TargetBoxDvar,
+    PlayerDObjSnapshot, REMOTE_SIGHT, REMOTE_WEAPON_DVAR, ScriptDvars, SnapshotMeta, TargetBoxDvar,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

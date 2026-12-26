@@ -59,8 +59,12 @@ authored `info_player_start` points, creates the player and allied sentient, the
 starts `maps/<mission>::main`. Local input waits for presentation admission.
 Engine startup loads species animation hooks, authored actor types and traversal
 scripts from path nodes, verifies required labels, and runs type precaches and
-spawn hooks in entity context. Unimplemented natives remain explicit execution
-faults when reached; compiling the mission does not establish complete support.
+spawn hooks in entity context. An unimplemented native is reported once
+as a script error when reached and yields undefined, so the mission goes on; in
+multiplayer it stays an execution fault. A campaign thread that makes a thousand
+errors without waiting is ended as a runaway loop, and once one script step has
+made twenty thousand, every thread that makes another is ended. Compiling the
+mission does not establish complete support.
 
 Actor slots, sentients, spawners, path nodes and animation controllers have typed
 owners in the simulation. Actor and sentient allocation is bounded; failure
@@ -437,8 +441,10 @@ impact/splash attribution uses the captured owner object across client-slot reus
 Player 0 can read and write `percentcompletesp`, `percentcompletemp` and
 `percentcompleteso` through `GetLocalPlayerProfileData(name)` and
 `SetLocalPlayerProfileData(name, value)`. Names ignore ASCII case; unknown fields
-fail. The setter requires an integer and stores its low byte, including values
-outside 0–100. Get needs at least one argument and set at least two; extra
+fail. For these three the setter requires an integer and stores its low byte, including
+values outside 0–100. `highestMission` and `cheatPoints` keep 32 bits and
+`missionHighestDifficulty` takes at most 50 digits; the profile file lists these
+only once they differ from their defaults. Get needs at least one argument and set at least two; extra
 arguments are ignored. Other players return undefined before validating arguments.
 These fields are separate from `Get/SetPlayerData` and survive script resets and
 simulation copies. New completion fields start at zero. The signed integer
@@ -520,8 +526,8 @@ Campaign map vehicles with spawnflags bit2 have an owned vehicle-spawner kind.
 `Vehicle_GetSpawnerArray` selects live vehicle spawners and rejects arguments.
 Collision-map templates retain their separate code_classname and do not appear
 in script_vehicle queries. Absent campaign entity spawnflags expose integer0.
-Active SP vehicle spawning/physics remains incomplete; this classification does
-not claim vehicle motion or authored animation readiness.
+Path driving for wheeled and tracked vehicles is described in SP.md; collisions
+along a path and authored animation readiness remain incomplete.
 
 
 Campaign map walks capture their Weapon/Vehicle definitions and related world,
@@ -562,8 +568,8 @@ persists the first-play flag. This does not supply platform/account profiles.
 
 
 Campaign map weapon classes are installed as real item entities before map main.
-Suspended placements retain their authored transforms; floor placement remains
-unsupported. Captured weapon-item ammo bounds seed primary and alternate slots;
+Suspended placements retain their authored transforms; others are placed on the
+floor below. Campaign scripts also create them with `spawn("weapon_<name>", …)`. Captured weapon-item ammo bounds seed primary and alternate slots;
 ItemWeaponSetAmmo clamps clips and validates before changing an item. Authored
 items remain outside the dropped-weapon eviction pool. Acquisition uses the real
 use/trigger path. Reserve transfer currently covers ordinary single-weapon caps;
@@ -571,7 +577,7 @@ shared-cap, clip-only and multiple compatible-weapon rules remain incomplete.
 
 WeaponHasThermalScope reads the captured weapon property independently of combat
 admission and rejects unknown/sentinel weapons. Campaign EnableAimAssist and
-DisableAimAssist set/clear the native script-mover flag and replicate it even on
+DisableAimAssist set/clear the flag on script movers and vehicles and replicate it even on
 hidden stationary helpers. Controller selection of these helpers remains pending.
 Script-selected first-person viewmodels use their own prepared clip-track tables
 for every rig variant, alongside their own assemblies and hands.

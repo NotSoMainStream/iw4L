@@ -285,6 +285,14 @@ pub(crate) fn update_reticle(
     }
 
     renderer.track_ads(ps.f_weapon_pos_frac);
+    let stowed = presentation
+        .snapshot()
+        .and_then(|snapshot| snapshot.meta.for_client(presentation.client_id()))
+        .is_some_and(sim::ClientSnapshotMeta::weapon_stowed);
+    if stowed {
+        renderer.hide();
+        return;
+    }
 
     let viewmodel_index = get_viewmodel_weapon_index(ps);
     let Some(weapons) = assets.weapons else {

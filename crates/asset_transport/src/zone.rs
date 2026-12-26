@@ -422,7 +422,7 @@ fn iw4_runtime_profile(
     use fastfile_iw4::AssetType::*;
     let (mut sp, mut mp) = (false, false);
     for kind in kinds {
-        sp |= matches!(kind, ClipMapSp | GameWorldSp);
+        sp |= matches!(kind, ClipMapSp | GameWorldSp | AddonMapEnts);
         mp |= matches!(kind, ClipMapMp | GameWorldMp);
     }
     match (sp, mp) {

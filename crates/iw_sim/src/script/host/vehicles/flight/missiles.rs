@@ -1,0 +1,205 @@
+use super::*;
+
+const AIM_RANGE: f32 = 1000.0;
+const RETICLE: (&str, i32) = (crate::REMOTE_SIGHT, 180);
+const GUN_RETICLE: (&str, i32) = ("gfx/reticle/mg42_cross.tga", 64);
+const LABEL_DROP: f32 = 76.0;
+
+#[derive(Debug)]
+struct Kind {
+    weapons: &'static [&'static str],
+    label: &'static str,
+    tags: [&'static str; 2],
+    interval_ms: i32,
+    guided: bool,
+}
+
+const LITTLE_BIRD: [Kind; 1] = [Kind {
+    weapons: &["littlebird_ffar"],
+    label: "Rockets",
+    tags: ["tag_missile_left", "tag_missile_right"],
+    interval_ms: 250,
+    guided: false,
+}];
+
+const GUNSHIP: [Kind; 2] = [
+    Kind {
+        weapons: &["cobra_ffar_mp"],
+        label: "Rockets",
+        tags: ["tag_flash_3", "tag_flash_22"],
+        interval_ms: 200,
+        guided: false,
+    },
+    Kind {
+        weapons: &["apache_hellfire", "harrier_ffar_mp"],
+        label: "Hellfire: laser guided",
+        tags: ["tag_flash_2", "tag_flash_11"],
+        interval_ms: 1000,
+        guided: true,
+    },
+];
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Rack {
+    weapon: u32,
+    kind: &'static Kind,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Racks {
+    racks: [Option<Rack>; 2],
+    selected: usize,
+    fired: usize,
+    next_shot_ms: i32,
+}
+
+impl Racks {
+    pub(super) fn loaded(&self) -> bool {
+        self.racks.iter().any(Option::is_some)
+    }
+
+    pub(super) fn switchable(&self) -> bool {
+        self.racks.iter().all(Option::is_some)
+    }
+
+    fn current(&self) -> Option<Rack> {
+        self.racks[self.selected]
+    }
+}
+
+pub(super) fn load(world: &mut World, id: u64, gunship: bool) -> Racks {
+    let kinds: &'static [Kind] = if gunship { &GUNSHIP } else { &LITTLE_BIRD };
+    let mut racks = kinds.iter().filter_map(|kind| {
+        let weapon = kind
+            .weapons
+            .iter()
+            .find_map(|name| crate::script_player::weapon_named(world, name).ok())?;
+        world.missile_launch_facts(weapon)?;
+        presence::tag_world(world, id, kind.tags[0])?;
+        Some(Rack { weapon, kind })
+    });
+    Racks {
+        racks: [racks.next(), racks.next()],
+        ..Racks::default()
+    }
+}
+
+pub(super) fn sights(world: &mut World, client: u32, frame: &Airframe) -> [Option<u64>; 2] {
+    if !frame.armed() {
+        return [None; 2];
+    }
+    if frame.door_gun() {
+        let sight = hud::centered_shader(world, client, GUN_RETICLE.0, GUN_RETICLE.1).ok();
+        if let Some(sight) = sight {
+            let _ = show_reticle(world, sight, false);
+        }
+        return [sight, None];
+    }
+    let gunship = frame.turret.is_some();
+    let (material, size) = if gunship { RETICLE } else { GUN_RETICLE };
+    [
+        hud::centered_shader(world, client, material, size).ok(),
+        gunship.then(|| label(world, client, frame)).flatten(),
+    ]
+}
+
+fn label(world: &mut World, client: u32, frame: &Airframe) -> Option<u64> {
+    let text = hud::centered_text(world, client, frame.racks.current()?.kind.label).ok()?;
+    hud::store_field(world, text, "y", &Value::Float(LABEL_DROP)).ok()?;
+    Some(text)
+}
+
+pub(super) fn show_reticle(world: &mut World, reticle: u64, shown: bool) -> Result<(), String> {
+    let alpha = if shown { 1.0 } else { 0.0 };
+    hud::store_field(world, reticle, "alpha", &Value::Float(alpha))
+}
+
+pub(crate) fn switch(world: &mut World, client: u32) {
+    let Some(vehicle) = world
+        .round_script
+        .players
+        .get(&client)
+        .and_then(|slot| slot.piloting.as_ref())
+        .map(|pilot| pilot.vehicle)
+    else {
+        return;
+    };
+    let Some(frame) = airframe_mut(world, vehicle).filter(|frame| frame.racks.switchable()) else {
+        return;
+    };
+    frame.racks.selected ^= 1;
+    let frame = *frame;
+    let text = label(world, client, &frame);
+    let old = world
+        .round_script
+        .players
+        .get_mut(&client)
+        .and_then(|slot| slot.piloting.as_mut())
+        .and_then(|pilot| std::mem::replace(&mut pilot.sights[1], text));
+    if let Some(old) = old {
+        hud::destroy(world, old);
+    }
+}
+
+pub(super) fn operate(
+    world: &mut World,
+    id: u64,
+    pilot: Option<crate::ClientId>,
+    target: Option<Vec3>,
+    trigger: bool,
+) -> Result<(), String> {
+    let (Some(frame), Some(pilot)) = (airframe(world, id), pilot) else {
+        return Ok(());
+    };
+    if let Some(target) = target {
+        guide(world, pilot, target);
+    }
+    let now = players::now_ms(world) as i32;
+    let Some(Rack { weapon, kind }) = frame
+        .racks
+        .current()
+        .filter(|_| trigger && now >= frame.racks.next_shot_ms)
+    else {
+        return Ok(());
+    };
+    if let Some(frame) = airframe_mut(world, id) {
+        frame.racks.fired += 1;
+        frame.racks.next_shot_ms = now + kind.interval_ms;
+    }
+    let tag = kind.tags[frame.racks.fired % kind.tags.len()];
+    let (from, _) = presence::tag_world(world, id, tag).ok_or("helicopter has no missile racks")?;
+    let aim = bore(from, target, pose(world, id).1);
+    let end = Vec3::from_array(from) + aim * AIM_RANGE;
+    let speed = Vec3::from_array(world.round_script.vehicles[&id].velocity).dot(aim);
+    let carried = (aim * speed.max(0.0)).to_array();
+    let missile = weapons::launch(world, pilot, weapon, from, end.to_array(), carried)?;
+    let shot = turrets::Shot {
+        weapon,
+        origin: from,
+        direction: aim.to_array(),
+        ..Default::default()
+    };
+    turrets::announce_shot(world, id, tag, shot, None);
+    if kind.guided
+        && let Some(lased) = lased(world, pilot)
+    {
+        lased.push(missile);
+    }
+    Ok(())
+}
+
+fn lased(world: &mut World, pilot: crate::ClientId) -> Option<&mut Vec<Value>> {
+    let slot = world.round_script.players.get_mut(&pilot.0)?;
+    Some(&mut slot.piloting.as_mut()?.lased)
+}
+
+fn guide(world: &mut World, pilot: crate::ClientId, target: Vec3) {
+    let Some(mut missiles) = lased(world, pilot).map(std::mem::take) else {
+        return;
+    };
+    let point = Value::Vector(target.to_array());
+    missiles.retain(|missile| guidance::aim_at(world, missile, &point).is_ok());
+    if let Some(lased) = lased(world, pilot) {
+        *lased = missiles;
+    }
+}

@@ -252,6 +252,9 @@ impl VectorFontAtlas {
         let x1 = x0 + cached.width;
         let y1 = y0 + cached.height;
         let xy = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        let xy = vg
+            .upright_about
+            .map_or(xy, |pivot| crate::draw2d::turned_upright(xy, pivot));
         Some((page.texture.clone(), xy, cached.uv))
     }
 

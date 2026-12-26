@@ -9,7 +9,7 @@ const MAX_NOTIFY_STEPS: usize = 4096;
 
 struct Notification {
     owner: u64,
-    node: usize,
+    node: u16,
     registration: Arc<str>,
     track: String,
 }
@@ -27,17 +27,19 @@ fn notify_rate(anim: &Animator, node: usize) -> f32 {
         .sync_clock_rate(&anim.sync, XAnimNodeId(node as u16))
 }
 
+fn clock_source(anim: &Animator, node: u16) -> XAnimNodeId {
+    anim.sync
+        .group(XAnimNodeId(node))
+        .unwrap_or(XAnimNodeId(node))
+}
+
 fn next_notify(anim: &Animator) -> Option<f32> {
     anim.notifies
         .iter()
-        .enumerate()
-        .filter_map(|(node, registration)| {
-            registration.as_ref()?;
-            let clip = anim.runtime.leaf_clip(anim.notify_children[node]?)?;
-            let source = anim
-                .sync
-                .group(XAnimNodeId(node as u16))
-                .unwrap_or(XAnimNodeId(node as u16));
+        .filter_map(|(&node, registration)| {
+            let node = usize::from(node);
+            let clip = anim.runtime.leaf_clip(registration.child)?;
+            let source = clock_source(anim, node as u16);
             let state = anim.runtime.states()[source.0 as usize];
             let rate = notify_rate(anim, node);
             if rate <= 0.0
@@ -67,27 +69,17 @@ fn crossed_notifies(
     seconds: f32,
     events: &mut Vec<Notification>,
 ) -> Result<(), String> {
-    for (node, registration) in anim.notifies.iter().enumerate() {
-        let Some(registration) = registration else {
-            continue;
-        };
+    for ((&node, registration), &previous) in anim.notifies.iter().zip(old) {
+        let node = usize::from(node);
         let rate = notify_rate(anim, node);
         if rate == 0.0 {
             continue;
         }
-        let clip = anim
-            .runtime
-            .leaf_clip(anim.notify_children[node].unwrap())
-            .unwrap();
+        let clip = anim.runtime.leaf_clip(registration.child).unwrap();
         if rate * seconds == 0.0 {
             continue;
         }
         let state = anim.runtime.states()[node];
-        let source = anim
-            .sync
-            .group(XAnimNodeId(node as u16))
-            .unwrap_or(XAnimNodeId(node as u16));
-        let previous = old[source.0 as usize];
         let cycles = usize::from(state.cycle_count.wrapping_sub(previous.cycle_count) as u16);
         if cycles > MAX_NOTIFY_STEPS {
             return Err("animation notification cycle budget exceeded".into());
@@ -98,8 +90,8 @@ fn crossed_notifies(
             }
             events.push(Notification {
                 owner,
-                node,
-                registration: registration.clone(),
+                node: node as u16,
+                registration: registration.name.clone(),
                 track: track.into(),
             });
             Ok(())
@@ -165,7 +157,11 @@ pub(crate) fn advance(world: &mut World, seconds: f32, now: i64) -> Result<(), S
         {
             let runtime = &mut world.round_script;
             for (&owner, anim) in &mut runtime.animators {
-                let old = anim.runtime.states().to_vec();
+                let old: Vec<_> = anim
+                    .notifies
+                    .keys()
+                    .map(|&node| anim.runtime.states()[clock_source(anim, node).0 as usize])
+                    .collect();
                 anim.runtime
                     .advance_synced(step, &anim.sync)
                     .map_err(|e| e.to_string())?;
@@ -180,9 +176,8 @@ pub(crate) fn advance(world: &mut World, seconds: f32, now: i64) -> Result<(), S
                 && runtime
                     .animators
                     .get(&event.owner)
-                    .and_then(|anim| anim.notifies.get(event.node))
-                    .and_then(Option::as_ref)
-                    .is_some_and(|registration| Arc::ptr_eq(registration, &event.registration));
+                    .and_then(|anim| anim.notifies.get(&event.node))
+                    .is_some_and(|current| Arc::ptr_eq(&current.name, &event.registration));
             if !current {
                 continue;
             }

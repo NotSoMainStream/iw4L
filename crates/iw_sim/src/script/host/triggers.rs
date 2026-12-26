@@ -3,6 +3,8 @@ use crate::bullet_collision::{PLAYER_MAXS, PLAYER_MINS};
 use crate::script::runtime::raise;
 use crate::script::{RoundScript, Value};
 
+mod campaign;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TriggerPolicy {
     pub team: Option<i32>,
@@ -128,7 +130,7 @@ fn active_damage_triggers(runtime: &RoundScript) -> Vec<u64> {
         .entities
         .iter()
         .filter(|(object, entity)| {
-            entity.classname.as_ref() == "trigger_damage"
+            entity.classname.starts_with("trigger_damage")
                 && !runtime.fired_once.contains(object)
                 && runtime.can_receive_call(object)
         })
@@ -382,7 +384,7 @@ pub(crate) fn dispatch_grenade_touches(world: &mut World) {
                 .entities
                 .iter()
                 .filter(|(object, entity)| {
-                    entity.classname.as_ref() == "trigger_damage"
+                    entity.classname.starts_with("trigger_damage")
                         && entity.trigger_policy.grenade_touch
                         && !runtime.fired_once.contains(object)
                         && runtime.can_receive_call(object)
@@ -471,7 +473,7 @@ fn set_grenade_touch(
     let object = super::natives::engine::entity_id(world, receiver)?;
     let runtime = &mut world.round_script;
     let entity = runtime.entities.get_mut(&object).unwrap();
-    if entity.classname.as_ref() != "trigger_damage" {
+    if !entity.classname.starts_with("trigger_damage") {
         return Err("grenade touch damage requires a damage trigger".into());
     }
     entity.trigger_policy.grenade_touch = enabled;
@@ -1025,6 +1027,8 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
     // Re-evaluate the same target used by the hint after any script movement
     // or usability changes earlier in this tick.
     super::physics::select_usables(world);
+    let rides = super::vehicles::flight::reserved_ride_bounds(world);
+    let guests = campaign::guests(world);
     let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let mut raised = Vec::new();
     let mut turret_presses = Vec::new();
@@ -1106,8 +1110,10 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
             let Some(volume) = volume(&mut runtime, &world, trigger) else {
                 continue;
             };
+            let flags = campaign::flags(&mut runtime, trigger);
             let candidates: Vec<(u32, u64)> = match kind {
                 Fires::Use => pressed.clone(),
+                Fires::Touch | Fires::Once if flags & campaign::NOT_PLAYER != 0 => Vec::new(),
                 Fires::Touch | Fires::Once => players
                     .iter()
                     .map(|(client, object, _)| (*client, *object))
@@ -1119,10 +1125,28 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
                     continue;
                 }
                 let (mins, maxs) = toucher(&mut runtime, &world, player);
-                if !volume.touches(mins, maxs) || look_at && !looks_into(&world, client, &volume) {
+                let touched = volume.touches(mins, maxs)
+                    || kind != Fires::Use
+                        && rides.iter().any(|(pilot, mins, maxs)| {
+                            *pilot == client && volume.touches(*mins, *maxs)
+                        });
+                if !touched || look_at && !looks_into(world, client, &volume) {
                     continue;
                 }
                 raised.push((trigger, player));
+                if kind == Fires::Once {
+                    runtime.fired_once.insert(trigger);
+                    break;
+                }
+            }
+            if kind == Fires::Use || runtime.fired_once.contains(&trigger) {
+                continue;
+            }
+            for guest in &guests {
+                if flags & guest.flag == 0 || !volume.touches(guest.mins, guest.maxs) {
+                    continue;
+                }
+                raised.push((trigger, guest.object));
                 if kind == Fires::Once {
                     runtime.fired_once.insert(trigger);
                     break;

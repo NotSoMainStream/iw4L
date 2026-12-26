@@ -332,6 +332,7 @@ impl HudImages {
     pub fn install_zone_catalog(
         &mut self,
         catalog: &MenuCatalog,
+        lent: Option<(&MenuCatalog, &[&str])>,
         profile: asset_core::RuntimeProfile,
     ) {
         let identity = catalog
@@ -348,19 +349,34 @@ impl HudImages {
             catalog,
             BloodOverlayAssets::for_profile(profile),
         ));
+        self.adopt_materials(catalog, |_| true);
+        if let Some((lender, names)) = lent {
+            self.adopt_materials(lender, |name| {
+                names.contains(&name) && !catalog.material_images().contains_key(name)
+            });
+        }
+    }
+
+    fn adopt_materials(&mut self, catalog: &MenuCatalog, wanted: impl Fn(&str) -> bool) {
         self.zone_srgb_reads.extend(
             catalog
                 .material_srgb_reads()
                 .iter()
+                .filter(|(name, _)| wanted(name))
                 .map(|(name, &srgb)| (cache_key(name), srgb)),
         );
         self.material_images.extend(
             catalog
                 .material_images()
                 .iter()
+                .filter(|(name, _)| wanted(name))
                 .map(|(material, image)| (cache_key(material), image.clone())),
         );
-        for (name, plan) in catalog.material_2d_plans() {
+        for (name, plan) in catalog
+            .material_2d_plans()
+            .iter()
+            .filter(|(name, _)| wanted(name))
+        {
             let binding =
                 plan.textures
                     .iter()
@@ -378,7 +394,11 @@ impl HudImages {
                     .insert(cache_key(name), binding.sampler_state);
             }
         }
-        for (name, state) in catalog.material_state_bits() {
+        for (name, state) in catalog
+            .material_state_bits()
+            .iter()
+            .filter(|(name, _)| wanted(name))
+        {
             let compiled = state.agreed().and_then(|words| {
                 let compiled =
                     match asset_material::compile_material_state(HUD_CHROME_NAMESPACE, words) {
@@ -400,7 +420,11 @@ impl HudImages {
                 diag::warn!(Ui, "hud material state gap: {name}: {state:?}");
             }
         }
-        for (key, atlas) in catalog.zone_images() {
+        for (key, atlas) in catalog
+            .zone_images()
+            .iter()
+            .filter(|(name, _)| wanted(name))
+        {
             self.zone_rgba
                 .insert(key.clone(), (atlas.width, atlas.height, atlas.rgba.clone()));
             self.zone_image_name

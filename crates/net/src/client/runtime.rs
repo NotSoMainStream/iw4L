@@ -466,6 +466,12 @@ pub fn arm_listen_prediction(frame: &FrameState, net: &mut NetState) {
     if !matches!(frame.role, RuntimeRole::Listen | RuntimeRole::Client) {
         return;
     }
+    if net.authority_world.is_away()
+        && net.client_prediction.0.is_armed()
+        && net.client_collision.0.has_world_clip()
+    {
+        return;
+    }
     let Some(authority) = net.authority_world.as_ref() else {
         return;
     };
@@ -1252,7 +1258,12 @@ pub fn sample_client_input(frame: &FrameState, net: &mut NetState) {
     }
     let cycles = std::mem::take(&mut net.action_input.client.weapon_cycles);
     let in_killcam = frame.view_subject.in_killcam();
-    if let Some(ps) = ps.as_ref() {
+    let weapons_disabled = net
+        .presented
+        .snapshot()
+        .and_then(|snapshot| snapshot.meta.for_client(local_id))
+        .is_some_and(|meta| meta.controls.weapons_disabled);
+    if let Some(ps) = ps.as_ref().filter(|_| !weapons_disabled) {
         for next in cycles {
             if next
                 && gamemode_iw4::copycat_weapnext_bind_active(ps.pm_type, in_killcam)

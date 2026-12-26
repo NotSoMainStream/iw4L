@@ -455,7 +455,7 @@ fn prepare(
         {
             continue;
         }
-        let Some(route) = search.to_node(world, index as u16, &goal) else {
+        let Some(route) = search.to_node(world, index as u16, &goal, goal.position) else {
             continue;
         };
         if !navigation::route_supported(world, id, &route, from, ignore_suppression) {

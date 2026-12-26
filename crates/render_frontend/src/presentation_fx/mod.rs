@@ -28,6 +28,6 @@ pub use product::{
 };
 pub use state::RenderFxState;
 pub use tracer::{
-    PreparedTracers, QueuedBeam, TracerDrawGate, TracerPellet, TracerSegment, TracerSpawnSkip,
-    TracerWorld, tick_tracer_beams,
+    PreparedTracers, QueuedBeam, ShotBarrel, ShotBarrels, TracerDrawGate, TracerPellet,
+    TracerSegment, TracerSpawnSkip, TracerWorld, tick_tracer_beams,
 };

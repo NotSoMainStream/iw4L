@@ -1,5 +1,7 @@
 use super::bmodel_owner_for_surf;
-use super::common::{retained_draw_order_tie, with_catalog, world_surface_rank};
+use super::common::{
+    mix_draw_membership, retained_draw_order_tie, with_catalog, world_surface_rank,
+};
 use super::smodel::{
     SmodelBucketEmitSource, SmodelDestinationPass, SmodelDestinationWriter, smodel_lod_path,
     smodel_vis_skips_slot,
@@ -24,6 +26,99 @@ const fn bsp_lane(kind: asset_world::CameraRangeKind) -> BspCameraLane {
 }
 
 #[derive(Clone, Debug, Default)]
+struct RowOwners {
+    world: HashMap<u16, u32>,
+    smodel: HashMap<(u32, u8, u32), u32>,
+}
+
+impl RowOwners {
+    fn clear(&mut self) {
+        self.world.clear();
+        self.smodel.clear();
+    }
+
+    fn insert(&mut self, index: u32, kind: &RetainedDrawKind) {
+        match *kind {
+            RetainedDrawKind::World { surf, .. } => {
+                self.world.entry(surf).or_insert(index);
+            }
+            RetainedDrawKind::Smodel {
+                placement,
+                lod,
+                surface,
+                lod_surfaces: None,
+                ..
+            } => {
+                self.smodel
+                    .entry((placement, lod, surface))
+                    .or_insert(index);
+            }
+            RetainedDrawKind::Smodel {
+                placement,
+                lod_surfaces: Some(surfaces),
+                ..
+            } => {
+                for (lod, surface) in surfaces.into_iter().enumerate() {
+                    if surface != u32::MAX {
+                        self.smodel
+                            .entry((placement, lod as u8, surface))
+                            .or_insert(index);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A short list of rows that change while the map or the view moves, kept
+/// apart so that a change does not rebuild the static rows.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LooseDrawLane {
+    items: Vec<RetainedDrawItem>,
+    owners: RowOwners,
+    pub(crate) colour: Vec<RetainedDrawItem>,
+    pub(crate) emissive: Vec<RetainedDrawItem>,
+    membership_hash: u64,
+    pub(crate) membership_revision: u64,
+    pub(crate) payload_revision: u64,
+}
+
+impl LooseDrawLane {
+    pub(crate) fn items(&self) -> &[RetainedDrawItem] {
+        &self.items
+    }
+
+    fn compose(&mut self, catalog_generation: u64) {
+        use crate::assemble::drawsurf::FrameProductKind;
+        use crate::assemble::drawsurf::list::{CONTENT_ID_SEED, mix_content_id};
+        self.items
+            .sort_by_key(|row| (row.host_sort_key(), retained_draw_order_tie(&row.kind)));
+        self.owners.clear();
+        self.colour.clear();
+        self.emissive.clear();
+        let mut id = CONTENT_ID_SEED;
+        mix_content_id(&mut id, catalog_generation);
+        for (index, item) in self.items.iter().enumerate() {
+            mix_draw_membership(&mut id, item);
+            self.owners.insert(index as u32, &item.kind);
+            match crate::assemble::drawsurf::frame_product_kind_for_camera_region(
+                item.camera_region,
+            ) {
+                Some(FrameProductKind::Colour) => self.colour.push(*item),
+                Some(FrameProductKind::Emissive) => self.emissive.push(*item),
+                Some(_) | None => {}
+            }
+        }
+        if self.membership_hash != id {
+            self.membership_hash = id;
+            self.membership_revision = self.membership_revision.wrapping_add(1);
+        }
+        self.payload_revision = self.payload_revision.wrapping_add(1);
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct StaticDrawLane {
     pub(crate) generation_id: crate::assemble::drawsurf::MaterialGenerationId,
 
@@ -36,15 +131,13 @@ pub struct StaticDrawLane {
     last_static: Option<(u64, u64, crate::scene::LodViewKey)>,
 
     ordered: Vec<u32>,
-    world_owner: HashMap<u16, u32>,
-    smodel_owner: HashMap<(u32, u8, u32), u32>,
+    owners: RowOwners,
 
     world_items: Vec<RetainedDrawItem>,
 
     smodel_items: Vec<RetainedDrawItem>,
 
     last_smodel_picks: Vec<SmodelLodPick>,
-    root_rigid_items: Vec<RetainedDrawItem>,
     root_skinned: Vec<usize>,
     root_revision: Option<u64>,
     smodel_pick_scratch: Vec<SmodelLodPick>,
@@ -52,6 +145,11 @@ pub struct StaticDrawLane {
     pub(crate) world_run_surfs: Vec<u16>,
 
     pub(crate) membership_revision: u64,
+
+    pub(crate) brushes: LooseDrawLane,
+    brush_source: Option<u64>,
+
+    pub(crate) picked: LooseDrawLane,
 }
 
 impl StaticDrawLane {
@@ -60,7 +158,11 @@ impl StaticDrawLane {
     }
 
     pub(crate) fn world_owner(&self, surf: u16) -> Option<&RetainedDrawItem> {
-        self.world_owner.get(&surf).map(|&i| self.row(i))
+        self.owners
+            .world
+            .get(&surf)
+            .map(|&i| self.row(i))
+            .or_else(|| Some(&self.brushes.items[*self.brushes.owners.world.get(&surf)? as usize]))
     }
 
     pub(crate) fn smodel_owner(
@@ -69,7 +171,11 @@ impl StaticDrawLane {
         lod: u8,
         surface: u32,
     ) -> Option<RetainedDrawItem> {
-        let mut item = *self.row(*self.smodel_owner.get(&(placement, lod, surface))?);
+        let owner = (placement, lod, surface);
+        let mut item = match self.owners.smodel.get(&owner) {
+            Some(&index) => *self.row(index),
+            None => self.picked.items[*self.picked.owners.smodel.get(&owner)? as usize],
+        };
         if let RetainedDrawKind::Smodel {
             surface: s,
             lod: l,
@@ -208,7 +314,7 @@ fn refresh_root_picks(
         return false;
     }
     list.root_revision = Some(revision);
-    list.root_rigid_items.clear();
+    list.smodel_items.clear();
     list.root_skinned.clear();
     if let Some(plan) = plan {
         let mut rigid = Vec::new();
@@ -239,7 +345,8 @@ fn refresh_root_picks(
                 list.root_skinned.push(placement_i);
             }
         }
-        emit_smodel_items(&mut list.root_rigid_items, plan, &rigid, catalog);
+        emit_smodel_items(&mut list.smodel_items, plan, &rigid, catalog);
+        collapse_rigid_variants(&mut list.smodel_items);
     }
     true
 }
@@ -341,8 +448,8 @@ fn materialize_world_runs(world: &mut [RetainedDrawItem], ordered: &[u32], table
     }
 }
 
-fn emit_world_static_lane(
-    list: &mut StaticDrawLane,
+fn emit_world_lane(
+    out: &mut Vec<RetainedDrawItem>,
     world_list: &[WorldDrawItem],
     world_plan: Option<&crate::assemble::drawsurf::WorldDrawGpuPlan>,
     scene: Option<&WorldScene>,
@@ -387,7 +494,7 @@ fn emit_world_static_lane(
             item.key,
             catalog,
         );
-        list.world_items.push(with_catalog(
+        out.push(with_catalog(
             item.key,
             world_rank,
             kind,
@@ -555,38 +662,13 @@ fn compose_static_lanes(list: &mut StaticDrawLane) {
     list.colour.clear();
     list.emissive.clear();
     list.distortion.clear();
-    list.world_owner.clear();
-    list.smodel_owner.clear();
+    list.owners.clear();
     use crate::assemble::drawsurf::FrameProductKind;
     for &index in &list.ordered {
         let item = static_row(&list.world_items, &list.smodel_items, index);
-        match item.kind {
-            RetainedDrawKind::World { surf, .. } => {
-                list.world_owner.entry(surf).or_insert(index);
-                list.distortion.push(index);
-            }
-            RetainedDrawKind::Smodel {
-                placement,
-                lod,
-                surface,
-                lod_surfaces,
-                ..
-            } => {
-                if let Some(surfaces) = lod_surfaces {
-                    for (lod, surface) in surfaces.into_iter().enumerate() {
-                        if surface != u32::MAX {
-                            list.smodel_owner
-                                .entry((placement, lod as u8, surface))
-                                .or_insert(index);
-                        }
-                    }
-                } else {
-                    list.smodel_owner
-                        .entry((placement, lod, surface))
-                        .or_insert(index);
-                }
-            }
-            _ => {}
+        list.owners.insert(index, &item.kind);
+        if matches!(item.kind, RetainedDrawKind::World { .. }) {
+            list.distortion.push(index);
         }
         match crate::assemble::drawsurf::frame_product_kind_for_camera_region(item.camera_region) {
             Some(FrameProductKind::Colour) => list.colour.push(index),
@@ -613,7 +695,10 @@ pub(crate) fn rebuild_static_draw_lane_into(
     let runtime = &frontend.material_generation;
     let smodel_vis = dpvs.smodel_vis.as_slice();
     let world_list = scene.and_then(|s| s.cull.as_ref()).map(|c| &c.draws);
-    let world_id = world_list.map_or(0, |list| list.content_id);
+    let world_id = world_list.map_or(0, |list| list.static_id);
+    let (world_rows, brush_rows) = world_list.map_or((&[][..], &[][..]), |list| {
+        list.items.split_at(list.static_len)
+    });
     let vis_id = dpvs.smodel_vis_id;
     let eye = prepared.ready.then_some(prepared.eye);
     let lod_args = lod_ramp.args();
@@ -631,7 +716,6 @@ pub(crate) fn rebuild_static_draw_lane_into(
             &runtime.catalog,
         )
     } else if list.root_revision.take().is_some() {
-        list.root_rigid_items.clear();
         list.root_skinned.clear();
         true
     } else {
@@ -648,6 +732,19 @@ pub(crate) fn rebuild_static_draw_lane_into(
             !list.ordered.is_empty(),
         );
     list.generation_id = runtime.catalog.generation_id();
+    let brush_id = world_list.map_or(0, |list| list.content_id);
+    if !generation_hold || list.brush_source != Some(brush_id) {
+        list.brushes.items.clear();
+        emit_world_lane(
+            &mut list.brushes.items,
+            brush_rows,
+            world_plan,
+            scene,
+            &runtime.catalog,
+        );
+        list.brushes.compose(list.generation_id.get());
+        list.brush_source = Some(brush_id);
+    }
     if !reuse {
         let world_hold = world_static_reusable(
             list.last_static.as_ref().map(|(world, _, _)| *world),
@@ -676,44 +773,49 @@ pub(crate) fn rebuild_static_draw_lane_into(
                 })
             }),
         );
-        let smodel_hold = !root_changed
+        let picks_hold = !root_changed
             && generation_hold
             && list.last_static.is_some()
             && smodel_descriptors_reusable(Some(list.last_smodel_picks.as_slice()), &smodel_picks);
+        let smodel_hold = if root.is_some() {
+            !root_changed
+        } else {
+            picks_hold
+        };
+        if !picks_hold {
+            list.last_smodel_picks.clone_from(&smodel_picks);
+            list.picked.items.clear();
+            if let (Some(_), Some(plan)) = (root, smodel_plan) {
+                emit_smodel_items(
+                    &mut list.picked.items,
+                    plan,
+                    &smodel_picks,
+                    &runtime.catalog,
+                );
+            }
+            list.picked.compose(list.generation_id.get());
+        }
         if !(world_hold && smodel_hold) {
             if !world_hold {
                 list.world_items.clear();
                 list.world_run_surfs.clear();
-            }
-            if !smodel_hold {
-                list.smodel_items.clear();
-                list.last_smodel_picks.clear();
-            }
-            if !world_hold {
-                emit_world_static_lane(
-                    list,
-                    world_list.map_or(&[], |l| l.items.as_slice()),
+                emit_world_lane(
+                    &mut list.world_items,
+                    world_rows,
                     world_plan,
                     scene,
                     &runtime.catalog,
                 );
             }
-            if !smodel_hold && let Some(plan) = smodel_plan {
-                list.last_smodel_picks.extend_from_slice(&smodel_picks);
-                if root.is_some() && list.root_skinned.is_empty() {
-                    // With no view-dependent picks this list lasts until the root changes.
-                    std::mem::swap(&mut list.smodel_items, &mut list.root_rigid_items);
-                } else {
-                    list.smodel_items.extend_from_slice(&list.root_rigid_items);
-                }
-                emit_smodel_items(
-                    &mut list.smodel_items,
-                    plan,
-                    &smodel_picks,
-                    &runtime.catalog,
-                );
-                if root.is_some() {
-                    collapse_rigid_variants(&mut list.smodel_items);
+            if !smodel_hold && root.is_none() {
+                list.smodel_items.clear();
+                if let Some(plan) = smodel_plan {
+                    emit_smodel_items(
+                        &mut list.smodel_items,
+                        plan,
+                        &smodel_picks,
+                        &runtime.catalog,
+                    );
                 }
             }
             compose_static_lanes(list);

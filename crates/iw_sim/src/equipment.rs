@@ -764,7 +764,7 @@ pub(crate) fn predict_trajectory(
                             mask: MASK_BULLET_WORLD,
                             ignore: projectile.owner.client(),
                             ignore_hit: None,
-                            ignore_model: projectile.owner.entity(),
+                            ignore_model: launcher(world, &projectile),
                         },
                     );
                     if let Some(atlas) = content.atlas()
@@ -843,6 +843,13 @@ pub(crate) fn predict_trajectory(
         time = next;
     }
     Some(projectile.origin)
+}
+
+fn launcher(world: &SimWorld, projectile: &ProjectileState) -> Option<crate::ScriptModelId> {
+    let owner = projectile.owner;
+    owner
+        .entity()
+        .or_else(|| crate::script::host::vehicles::flight::aircraft_of(world, owner.client()?))
 }
 
 pub(crate) fn think_projectile(world: &mut SimWorld, tick: Tick, entnum: i32) {
@@ -1083,7 +1090,7 @@ pub(crate) fn think_projectile(world: &mut SimWorld, tick: Tick, entnum: i32) {
                 mask,
                 ignore: projectile.owner.client(),
                 ignore_hit: None,
-                ignore_model: projectile.owner.entity(),
+                ignore_model: launcher(world, &projectile),
             },
         );
         if let Some(atlas) = flight_atlas.as_ref()

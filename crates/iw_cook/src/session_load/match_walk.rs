@@ -97,6 +97,20 @@ pub async fn load_prepared_match_with_atlas(
     games: Option<asset_transport::GamesRoot>,
     requested_zone: &str,
 ) -> MatchLoadOutcome {
+    let zone_name = zone_ff
+        .as_ref()
+        .ok()
+        .and_then(|path| path.file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or(String::new());
+    let addon = zone_ff
+        .as_ref()
+        .ok()
+        .and_then(|path| super::addon::find(path));
+    let zone_ff = match &addon {
+        Some(addon) => Ok(addon.base.clone()),
+        None => zone_ff,
+    };
     let sound_path = zone_ff.clone();
     let expected_sound_profile = expected_profile.unwrap_or_else(|| {
         if requested_zone.starts_with("mp_") || requested_zone.contains(":mp_") {
@@ -148,14 +162,9 @@ pub async fn load_prepared_match_with_atlas(
     if let Some(error) = atlas_refusal {
         return MatchLoadOutcome::Refused(error);
     }
-    let zone_name = zone_ff
-        .as_ref()
-        .ok()
-        .and_then(|path| path.file_stem())
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or(String::new());
 
     let pack_key = if multiplayer.is_none()
+        && addon.is_none()
         && atlas_zones.is_empty()
         && atlas_regions.is_empty()
         && characters.is_empty()
@@ -265,6 +274,13 @@ pub async fn load_prepared_match_with_atlas(
             "Campaign worlds cannot be composed as multiplayer atlas regions".into(),
         );
     }
+    let lent_helicopters = if multiplayer.is_none()
+        && let Ok(map) = &opened_map
+    {
+        super::lent_helicopter::start(map.family(), profile, &zone_name)
+    } else {
+        Vec::new()
+    };
     let mut donor_report = Vec::new();
     let key = CommonKey::for_match(
         zone_ff.as_ref().ok().map(PathBuf::as_path),
@@ -399,6 +415,11 @@ pub async fn load_prepared_match_with_atlas(
         }
     };
 
+    if let Some(addon) = &addon
+        && let Err(error) = super::addon::merge(&mut loaded, addon, &progress, &common_film_visions)
+    {
+        return MatchLoadOutcome::Refused(error);
+    }
     if let Some(scene) = &multiplayer {
         if profile != asset_core::RuntimeProfile::Multiplayer {
             return MatchLoadOutcome::Refused(
@@ -507,6 +528,30 @@ pub async fn load_prepared_match_with_atlas(
         projectile_meshes.absorb(weapon_assets.projectiles);
         common_tracers.absorb_definitions(weapon_assets.tracers);
     }
+    let mut lent_models = Vec::new();
+    let mut lent_effects = Vec::new();
+    let mut lent_sounds = Vec::new();
+    for task in lent_helicopters {
+        let Some(mut lent) = task.await else {
+            continue;
+        };
+        let known: std::collections::BTreeSet<_> = weapons
+            .vehicle_motion()
+            .map(|(name, _)| name.to_ascii_lowercase())
+            .collect();
+        weapons.adopt_impacts(&lent.weapons.weapons);
+        lent.weapons.weapons.retain_assets(
+            |weapon| !matches!(weapons.resolve_index(weapon), Ok(Some(_))),
+            |vehicle| !known.contains(&vehicle.to_ascii_lowercase()),
+        );
+        weapons.overlay_authored(lent.weapons.weapons);
+        projectile_meshes.absorb(lent.weapons.projectiles);
+        common_tracers.absorb_definitions(lent.weapons.tracers);
+        lent_models.push((lent.models, lent.materials));
+        lent_effects.push((lent.fx, lent.fx_models));
+        lent_sounds.push(lent.sound);
+        strings.absorb(lent.strings);
+    }
     xanims.absorb(seed_xanims);
     xanims.absorb_local(map_xanims);
     weapons.resolve_sz_xanim_edges(&xanims);
@@ -551,6 +596,19 @@ pub async fn load_prepared_match_with_atlas(
         scene.remap_walk_materials(&linked);
         let before_runtime = common_scene_models.len().saturating_sub(1);
         common_scene_models.insert(before_runtime, scene);
+    }
+    for (mut models, materials) in lent_models {
+        let linked = global.absorb_asset_population_host_materials_win(materials);
+        models.remap_walk_materials(&linked);
+        world.map_xmodel_scene_assets.absorb_captured(models);
+    }
+    if multiplayer.is_none() {
+        for models in common_scene_models
+            .iter_mut()
+            .chain([&mut world.map_xmodel_scene_assets])
+        {
+            super::cockpits::fit(models, &mut global);
+        }
     }
     let atlas_worlds = match atlas_worlds::absorb_atlas_worlds(
         &mut world,
@@ -658,6 +716,10 @@ pub async fn load_prepared_match_with_atlas(
     world.fx.absorb(common_fx);
     world.fx_models.absorb(common_fx_models);
     world.fx.absorb_missing(seed_fx);
+    for (fx, models) in lent_effects {
+        world.fx.absorb_missing(fx);
+        world.fx_models.absorb(models);
+    }
     world.fx_models.keep_referenced(&world.fx.model_hints());
     world.fx.resolve_model_edges(&world.fx_models);
     weapons.resolve_combat_fx(&world.fx, &common_tracers);
@@ -733,9 +795,11 @@ pub async fn load_prepared_match_with_atlas(
     fx.set_map_namespace(map_family);
     let destructible_death =
         crate::stamp_match_destructible_death(&xanims, &world.map_xmodel_scene_assets);
-    if profile == asset_core::RuntimeProfile::Campaign
-        && let Ok(path) = &zone_ff
-    {
+    let campaign_zones = zone_ff
+        .iter()
+        .chain(addon.as_ref().map(|addon| &addon.path))
+        .filter(|_| profile == asset_core::RuntimeProfile::Campaign);
+    for path in campaign_zones {
         if let Some(catalog) = &mut campaign_hud {
             match asset_game::load_menu_catalog(path) {
                 Ok(part) => {
@@ -768,7 +832,12 @@ pub async fn load_prepared_match_with_atlas(
                     families.enabled(ns.as_str())
                 })
             };
-            let map = sound.unwrap_or_else(|| Err("the map zone never opened".into()));
+            let mut map = sound.unwrap_or_else(|| Err("the map zone never opened".into()));
+            if let Ok(map) = &mut map {
+                for lent in lent_sounds {
+                    map.absorb_missing_aliases_unresolved(lent);
+                }
+            }
             let bank = match asset_audio::compose_sound_bank(
                 sources,
                 requested_zone,

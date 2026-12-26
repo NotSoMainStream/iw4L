@@ -274,9 +274,19 @@ fn sync_zone_atlases(frame: &frame::FrameState, hud: &mut HudState, assets: HudA
         .and_then(|state| state.campaign.as_ref())
         .map(|c| c.0.as_ref())
         .or(assets.frontend.map(|content| &content.menus));
+    let remote = assets.frontend.and_then(|content| {
+        let menu = content.menus.get(crate::weaponbar::REMOTE_CHOPPER_MENU)?;
+        let names: Vec<_> = menu
+            .items
+            .iter()
+            .map(|item| item.background.as_str())
+            .collect();
+        Some((&content.menus, names))
+    });
     match catalog {
         Some(catalog) => hud.images.install_zone_catalog(
             catalog,
+            remote.as_ref().map(|(menus, names)| (*menus, &names[..])),
             frame
                 .match_runtime_profile
                 .as_ref()

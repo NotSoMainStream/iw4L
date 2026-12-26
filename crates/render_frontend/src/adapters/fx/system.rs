@@ -23,7 +23,8 @@ use crate::presentation_fx::combat::{
 use crate::presentation_fx::{
     FireFxOccurrence, FireFxOutcome, FireFxRequest, FxFrameOutcome, FxGeneratedFrame,
     FxUnavailableCause, FxWorldColorImages, HostFxDlights, HostFxPostLights, LaserDvars,
-    PreparedFxModels, clear_fx_owned_plans, publish_empty_fx_owned_plans, tick_tracer_beams,
+    PreparedFxModels, ShotBarrel, ShotBarrels, clear_fx_owned_plans, publish_empty_fx_owned_plans,
+    tick_tracer_beams,
 };
 use crate::scene::TextureHandle;
 use crate::{
@@ -142,10 +143,14 @@ pub(crate) fn run_fx_and_glass_update(
     let now = fx.host_fx_system.0.msec_now;
     fx.presented_fire_fx.maintain(now);
     fx.tracer_draw_gate.maintain(now);
-    drain_weapon_fire_fx(frame, net, anim, fx, frontend, assets);
+    let barrels = drain_weapon_fire_fx(frame, net, anim, fx, frontend, assets);
     super::flame::tick_flame_streams(net, anim, fx, frontend);
-    drain_bullet_hit_fx(net, anim, fx, frontend, assets);
-    drain_pellet_fx(net, anim, fx, frontend, assets);
+    drain_bullet_hit_fx(net, anim, fx, &barrels, frontend, assets);
+    drain_pellet_fx(net, anim, fx, &barrels, frontend, assets);
+    fx.tracer_world.follow_barrels(|number, bone| {
+        resolve_live_bolt_target(&anim.host_dobj_pose_frame, number, bone)
+            .map(|target| target.orientation.origin)
+    });
     present_tracker_light(net, anim, fx, frontend);
     drain_tag_fx(anim, fx, frontend);
     boot_createfx_oneshots(net, audio, fx, frontend);
@@ -1413,7 +1418,8 @@ fn drain_weapon_fire_fx(
     fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
-) {
+) -> ShotBarrels {
+    let mut barrels = ShotBarrels::new();
     let weapons = assets.weapons.map(|weapons| weapons.bound());
     let local_number = i32::try_from(net.local_present_client.0.0).unwrap_or(-1);
     for fire in frontend.weapon_fire_fx.drain(..).map(|record| record.0) {
@@ -1461,6 +1467,21 @@ fn drain_weapon_fire_fx(
                     resolve_live_bolt_target(&anim.host_dobj_pose_frame, entnum, bone)
                 })
         };
+        let payload = &fire.event.payload;
+        if payload.correlation != 0
+            && !player_view
+            && !anim.remote_bodies.by_entity.contains_key(&fire.entity)
+            && let Some(target) = flash_target
+        {
+            let barrel = ShotBarrel {
+                number: target.dobj,
+                bone: target.bone,
+                muzzle: target.orientation.origin,
+            };
+            barrels.insert(payload.correlation, barrel);
+        }
+        let flash_target =
+            flash_target.filter(|_| payload.simulation_flags & sim::FLASH_HIDDEN == 0);
         let brass_target = if player_view {
             anim.fpv_bolt_targets.brass[hand]
         } else {
@@ -1515,6 +1536,7 @@ fn drain_weapon_fire_fx(
             });
         }
     }
+    barrels
 }
 
 pub fn on_eject_brass(
@@ -2085,6 +2107,7 @@ fn drain_bullet_hit_fx(
     net: &net::NetState,
     anim: &crate::presentation_anim::RenderAnimState,
     fx: &mut crate::presentation_fx::RenderFxState,
+    barrels: &ShotBarrels,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -2144,6 +2167,7 @@ fn drain_bullet_hit_fx(
             u16::try_from(payload.other_entity_num)
                 .ok()
                 .filter(|&n| u32::from(n) < fx_iw4::FX_ENTITYNUM_WORLD),
+            barrels,
             as_fx_scene(&fx_world),
         );
     }
@@ -2153,6 +2177,7 @@ fn drain_pellet_fx(
     net: &mut net::NetState,
     anim: &crate::presentation_anim::RenderAnimState,
     fx: &mut crate::presentation_fx::RenderFxState,
+    barrels: &ShotBarrels,
     frontend: &crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -2172,7 +2197,7 @@ fn drain_pellet_fx(
             },
             now: presentation.now(),
         };
-        presentation.present(request, &record, None, as_fx_scene(&fx_world));
+        presentation.present(request, &record, None, barrels, as_fx_scene(&fx_world));
     }
 }
 

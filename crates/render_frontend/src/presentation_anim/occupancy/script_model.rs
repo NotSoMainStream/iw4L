@@ -228,6 +228,7 @@ pub fn run_script_model_occupy(
     sync_spawned_scene_models(scene, net);
     apply_presented_script_model_dobjs(scene, net);
     apply_script_mover_centity_pose(scene, net, anim);
+    aim_linked_gun(scene, net);
     occupy_script_model_scene_ents(scene, net, anim, assets);
 }
 
@@ -442,6 +443,57 @@ fn apply_script_mover_centity_pose(
                 runtime.current.e_flags & entity_iw4::SP_LESS_FREQUENT_LIGHTING != 0,
             ),
         );
+    }
+}
+
+fn aim_linked_gun(scene: &mut crate::scene::RenderSceneState, net: &net::NetState) {
+    let presented = &net.presented;
+    let local = net.local_present_client.0;
+    let Some(vehicle) = presented
+        .snapshot()
+        .and_then(|snapshot| snapshot.meta.for_client(local)?.linked_weapon_view)
+        .and_then(|view| view.door_gun_vehicle())
+        .and_then(|number| u16::try_from(number).ok())
+    else {
+        return;
+    };
+    let Some(view) = super::third_person::linked_weapon_camera(presented, local) else {
+        return;
+    };
+    let Some(slot) = net.centity_slots.get_number(vehicle) else {
+        return;
+    };
+    let Some(entry) = scene
+        .script_models
+        .iter_mut()
+        .find(|entry| entry.instance.gentity_number == Some(vehicle))
+    else {
+        return;
+    };
+    let at_time = presented.entity_pose_time_ms(net.frame_clock.time());
+    let (_, carrier) = sample_script_mover_pose(&slot.runtime, at_time);
+    let parts = sim::door_gun::turned_parts(sim::door_gun::aim(view.angles, carrier));
+    let between = presented.interpolation_pair();
+    let owner = &mut entry.instance;
+    for rotation in &mut owner.dobj_state.tag_rotations {
+        if let Some(part) = parts.iter().find(|part| part.tag == rotation.tag) {
+            rotation.angles = part.angles;
+        } else if let Some((before, _, fraction)) = between
+            && let Some(from) = before
+                .meta
+                .entity_dobjs
+                .iter()
+                .find(|(id, _)| Some(*id) == owner.authority_owner)
+                .and_then(|(_, state)| {
+                    state
+                        .tag_rotations
+                        .iter()
+                        .find(|part| part.tag == rotation.tag)
+                })
+        {
+            let turned = (rotation.angles[2] - from.angles[2]).rem_euclid(360.0);
+            rotation.angles[2] = from.angles[2] + turned * fraction.clamp(0.0, 1.0);
+        }
     }
 }
 

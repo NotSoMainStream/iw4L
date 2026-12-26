@@ -454,7 +454,7 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
                 }
                 if let Some(route) = search
                     .as_ref()
-                    .and_then(|search| search.to_node(world, node, &goal))
+                    .and_then(|search| search.to_node(world, node, &goal, goal.position))
                 {
                     found = Some((goal, route));
                     break;

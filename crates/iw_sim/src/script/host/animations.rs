@@ -5,7 +5,7 @@ use super::{
 };
 use crate::SimWorld as World;
 use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use xmodel_runtime::{
     XAnimNodeId, XAnimNodeKind, XAnimSyncTree, XAnimTreeDefinition, XAnimTreeRuntime,
 };
@@ -37,13 +37,17 @@ impl ScriptAnimTree {
     }
 }
 #[derive(Clone, Debug)]
+struct Registration {
+    name: Arc<str>,
+    child: XAnimNodeId,
+}
+#[derive(Clone, Debug)]
 pub(crate) struct Animator {
     pub name: String,
     pub data: ScriptAnimTree,
     pub runtime: XAnimTreeRuntime,
     pub sync: Arc<XAnimSyncTree>,
-    notifies: Vec<Option<Arc<str>>>,
-    notify_children: Vec<Option<XAnimNodeId>>,
+    notifies: BTreeMap<u16, Registration>,
     scripted: Option<scripted::ScriptedMotion>,
 }
 impl Animator {
@@ -67,8 +71,7 @@ impl Animator {
         Self {
             name: name.into(),
             sync: data.sync.clone(),
-            notifies: vec![None; data.names.len()],
-            notify_children: vec![None; data.names.len()],
+            notifies: BTreeMap::new(),
             scripted: None,
             runtime: XAnimTreeRuntime::new(data.definition.clone()),
             data,
@@ -142,12 +145,7 @@ fn set_goal(
     mut blend: f32,
     mut rate: f32,
 ) -> Result<(), String> {
-    if let Some(notify) = anim.notifies.get_mut(node.0 as usize) {
-        *notify = None;
-    }
-    if let Some(child) = anim.notify_children.get_mut(node.0 as usize) {
-        *child = None;
-    }
+    anim.notifies.remove(&node.0);
     let mut state = anim.runtime.states()[node.0 as usize];
     if node.0 == 0 {
         goal = 1.0;
@@ -191,12 +189,7 @@ enum AnimCommand {
 }
 
 fn clear_goal(anim: &mut Animator, node: XAnimNodeId, blend: f32) -> Result<(), String> {
-    if let Some(notify) = anim.notifies.get_mut(node.0 as usize) {
-        *notify = None;
-    }
-    if let Some(child) = anim.notify_children.get_mut(node.0 as usize) {
-        *child = None;
-    }
+    anim.notifies.remove(&node.0);
     let mut state = anim.runtime.states()[node.0 as usize];
     state.goal_time = if state.goal_weight == 0.0 {
         state.goal_time.min(blend)
@@ -262,13 +255,11 @@ fn restart_animator(anim: &mut Animator, node: XAnimNodeId, blend: f32) -> Resul
         .map_err(|e| e.to_string())?
     {
         anim.sync = Arc::new(sync);
-        for index in 0..anim.notifies.len() {
-            let mut parent = Some(XAnimNodeId(index as u16));
+        for (&index, registration) in &mut anim.notifies {
+            let mut parent = Some(XAnimNodeId(index));
             while let Some(at) = parent {
                 if at == root {
-                    if let Some(name) = &mut anim.notifies[index] {
-                        *name = Arc::from(&**name);
-                    }
+                    registration.name = Arc::from(&*registration.name);
                     break;
                 }
                 parent = anim.runtime.definition().nodes()[at.0 as usize].parent;
@@ -400,14 +391,13 @@ fn set_anim(
     } else if complete {
         complete_ancestors(anim, node, blend)?;
     }
-    if flagged {
-        anim.notify_children[node.0 as usize] = Some(
-            anim.sync
-                .greatest_goal_descendant(&anim.runtime, node)
-                .ok_or("flagged animation has no weighted primitive descendant")?,
-        );
+    if let Some(name) = notify {
+        let child = anim
+            .sync
+            .greatest_goal_descendant(&anim.runtime, node)
+            .ok_or("flagged animation has no weighted primitive descendant")?;
+        anim.notifies.insert(node.0, Registration { name, child });
     }
-    anim.notifies[node.0 as usize] = notify;
     Ok(Value::Undefined)
 }
 
@@ -434,33 +424,36 @@ fn publish_trees(world: &mut World, changed_actors_only: bool) {
                 runtime.actors.contains_key(id) || runtime.animators.contains_key(id)
             }
         })
-        .filter_map(|(&id, entity)| {
-            Some((
-                id,
-                entity.presence?,
-                runtime.animators.get(&id).map(|anim| anim.runtime.clone()),
-            ))
-        })
+        .filter_map(|(&id, entity)| Some((id, entity.presence?)))
         .collect();
     if trees.is_empty() {
         return;
     }
+    let settled = world.collision_revision();
+    let animators = std::mem::take(&mut world.round_script.animators);
     let mut applied = Vec::new();
-    for (id, presence, tree) in trees {
+    for (id, presence) in trees {
         if let Some(dobj) = world
             .collision_owner_mut(presence)
             .and_then(|row| row.dobj.as_mut())
         {
-            if let Some(tree) = tree {
-                dobj.set_script_animation_tree(&tree);
+            if let Some(anim) = animators.get(&id) {
+                dobj.set_script_animation_tree(&anim.runtime);
             } else {
                 dobj.clear_script_animation_tree();
             }
-            applied.push(id);
+            applied.push((id, presence));
         }
     }
+    let revision = world.collision_revision();
     let runtime = &mut world.round_script;
-    for id in applied {
+    runtime.animators = animators;
+    runtime.collision_settlement.repose(
+        settled,
+        revision,
+        applied.iter().map(|&(_, presence)| presence),
+    );
+    for (id, _) in applied {
         if let Some(actor) = runtime.actors.get_mut(&id) {
             actor.tree_changed = false;
         }
@@ -581,8 +574,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             state.old_time = time;
             state.cycle_count = 0;
             state.old_cycle_count = 0;
-            if let Some(name) = &mut anim.notifies[node.0 as usize] {
-                *name = Arc::from(&**name);
+            if let Some(registration) = anim.notifies.get_mut(&node.0) {
+                registration.name = Arc::from(&*registration.name);
             }
             anim.runtime
                 .set_state(node, state)

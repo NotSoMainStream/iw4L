@@ -10,6 +10,9 @@ use fx_iw4::{
     FX_BEAM_ADD_CAP, FX_TRACER_FIRST_PERSON_MAX_WIDTH, FX_TRACER_MIN_DIST, FxBeamTess,
     beam_segment_count, vec3_normalize,
 };
+use glam::Vec3;
+
+const MOUNTED_GUN_MUZZLE_VELOCITY: f32 = 33_600.0;
 
 type TracerShotHistory = HashMap<(Option<sim::FireCause>, u32, u32, u16), (i32, u16, Option<bool>)>;
 
@@ -35,11 +38,21 @@ impl TracerPellet {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct ShotBarrel {
+    pub number: u32,
+    pub bone: u16,
+    pub muzzle: [f32; 3],
+}
+
+pub type ShotBarrels = HashMap<u32, ShotBarrel>;
+
+#[derive(Clone, Copy, Debug)]
 pub struct TracerSegment {
     pub pellet: TracerPellet,
     pub start: [f32; 3],
     pub end: [f32; 3],
     pub own_shot: bool,
+    pub barrel: Option<ShotBarrel>,
 }
 
 #[derive(Default)]
@@ -126,6 +139,27 @@ impl TracerWorld {
     pub fn end_time_min(&self) -> Option<i32> {
         self.pool.end_time_min()
     }
+
+    pub fn follow_barrels(&mut self, muzzle: impl Fn(u32, u16) -> Option<[f32; 3]>) {
+        for tracer in self.pool.live_mut() {
+            let Some(from) = tracer
+                .barrel
+                .and_then(|(number, bone)| muzzle(number, bone))
+            else {
+                continue;
+            };
+            let from = Vec3::from_array(from);
+            let velocity = Vec3::from_array(tracer.pos_tr_delta);
+            let seconds = tracer.tracer_clip_dist / velocity.length();
+            let path = Vec3::from_array(tracer.pos_tr_base) + velocity * seconds - from;
+            if path.length() <= FX_TRACER_MIN_DIST {
+                continue;
+            }
+            tracer.pos_tr_base = from.to_array();
+            tracer.pos_tr_delta = (path / seconds).to_array();
+            tracer.tracer_clip_dist = path.length();
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -160,6 +194,7 @@ impl TracerWorld {
             segment.start,
             segment.end,
             segment.own_shot,
+            segment.barrel,
             clock,
         )
         .map_err(|_| TracerSpawnSkip::Short)
@@ -172,14 +207,17 @@ fn spawn_moving_tracer(
     start: [f32; 3],
     end: [f32; 3],
     own_shot: bool,
+    barrel: Option<ShotBarrel>,
     clock: FxMsec,
 ) -> Result<(), ()> {
     let delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
     let dist = math_iw4::vec3_length(delta);
-    if dist <= FX_TRACER_MIN_DIST {
+    if dist <= FX_TRACER_MIN_DIST || def.speed <= 0.0 {
         return Err(());
     }
-    let travel = tracer_travel_msec(dist, def.speed).ok_or(())?;
+    let speed = barrel.map_or(def.speed, |_| MOUNTED_GUN_MUZZLE_VELOCITY);
+    let stretch = speed / def.speed;
+    let travel = tracer_travel_msec(dist, speed).ok_or(())?;
     let dir = vec3_normalize(delta);
     let mut width = def.beam_width;
     if own_shot {
@@ -190,17 +228,18 @@ fn spawn_moving_tracer(
         pos_tr_time: clock.0,
         pos_tr_type: LE_TR_LINEAR,
         pos_tr_duration: 0,
-        pos_tr_delta: [dir[0] * def.speed, dir[1] * def.speed, dir[2] * def.speed],
+        pos_tr_delta: [dir[0] * speed, dir[1] * speed, dir[2] * speed],
         pos_tr_base: start,
         end_time: clock.0.wrapping_add(travel),
         material: def.material.bound_index(),
         tracer_clip_dist: dist,
-        beam_length: def.beam_length.max(0.0),
+        beam_length: (def.beam_length * stretch).max(0.0),
         beam_width: width.max(0.0),
-        screw_dist: def.screw_dist,
+        screw_dist: def.screw_dist * stretch,
         screw_radius: def.screw_radius.max(0.0),
         colors: def.colors,
         own_shot,
+        barrel: barrel.map(|barrel| (barrel.number, barrel.bone)),
     });
     Ok(())
 }

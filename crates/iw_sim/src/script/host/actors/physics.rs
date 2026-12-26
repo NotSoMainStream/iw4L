@@ -270,6 +270,7 @@ impl ActorPhysics {
             ground = trace(top, add(pos, [0., 0., -depth]), self.trace_mask, true);
         }
         let walking = ground.fraction < 1. && ground.allsolid == 0 && ground.normal[2] >= 0.7;
+        let rise = 10. + (-depth - 10.) * ground.fraction;
         let along = self.velocity[0] * ground.normal[0] + self.velocity[1] * ground.normal[1];
         self.stairs_state = if ground.surface_flags & 0x200 != 0 && ground.normal[2] >= 0.0 {
             if along < -0.001 {
@@ -286,9 +287,8 @@ impl ActorPhysics {
         if walking {
             self.ground = hit_id(&ground);
             self.touch(self.ground);
-            let z = 10. + (-depth - 10.) * ground.fraction;
-            if z < 0. {
-                pos[2] += z;
+            if rise < 0. {
+                pos[2] += rise;
             }
         }
         if z_only {
@@ -306,10 +306,17 @@ impl ActorPhysics {
         if !walking {
             self.ground = NONE;
         }
-        let start = pos;
+        let mut start = pos;
         let velocity = self.velocity;
         let gravity = if z_only || !walking { 800. } else { 0. };
-        let result = self.slide(&mut pos, dt, gravity, plane, z_only, trace);
+        let mut result = self.slide(&mut pos, dt, gravity, plane, z_only, trace);
+        if result == SlideResult::Stuck && walking && rise > 0. {
+            start[2] += rise;
+            pos = start;
+            self.velocity = velocity;
+            self.hit = NONE;
+            result = self.slide(&mut pos, dt, gravity, plane, z_only, trace);
+        }
         if result == SlideResult::Stuck {
             return None;
         }
@@ -516,7 +523,10 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
             animation_mode,
             anim_mode::Mode::NoGravity | anim_mode::Mode::NoClip
         );
-    physics.wish_delta = if animation_mode == anim_mode::Mode::PointRelative {
+    physics.wish_delta = if matches!(
+        animation_mode,
+        anim_mode::Mode::PointRelative | anim_mode::Mode::AngleDeltas
+    ) {
         [0.; 3]
     } else if animation_mode.uses_root_motion() {
         let delta = super::anim_mode::delta(world, id)?.translation;

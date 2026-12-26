@@ -125,6 +125,7 @@ pub(crate) struct EngineState {
     pub objectives: BTreeMap<u8, super::objectives::ScriptObjective>,
     pub minimap: Option<super::controls::MiniMap>,
     pub attractors: [Option<super::guidance::Attractor>; super::guidance::ATTRACTOR_SLOTS],
+    pub targets: Vec<super::targets::Target>,
     pub turrets: BTreeMap<u64, super::turrets::Turret>,
     pub effects: BTreeMap<u64, PersistentFx>,
     pub fog: Option<crate::ScriptFog>,
@@ -430,7 +431,7 @@ impl RoundScript {
                 audience: HudAudience::All,
                 presence: None,
                 missile_owner: None,
-                can_damage: classname == "trigger_damage",
+                can_damage: classname.starts_with("trigger_damage"),
                 can_radius_damage: true,
                 anim_op: None,
                 loop_sound: None,
@@ -445,6 +446,8 @@ impl RoundScript {
                 "trigger_multiple"
             } else if classname.starts_with("trigger_use_") {
                 "trigger_use"
+            } else if classname.starts_with("trigger_damage_") {
+                "trigger_damage"
             } else if classname.starts_with("script_vehicle")
                 && classname != "script_vehicle_collmap"
             {
@@ -574,6 +577,7 @@ impl RoundScript {
         self.vehicles.remove(&id);
         self.engine.turrets.remove(&id);
         self.engine.vehicle_spawn_times.remove(&id);
+        self.engine.targets.retain(|target| target.entity != id);
         self.planes.remove(&id);
         self.fired_once.remove(&id);
         self.require_look_at.remove(&id);

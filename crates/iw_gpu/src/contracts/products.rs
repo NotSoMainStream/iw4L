@@ -193,6 +193,32 @@ pub struct FrameProduct {
     pub has_codemesh: bool,
 }
 
+fn merge_by_order<T: Copy>(
+    root: impl Iterator<Item = T>,
+    dynamic: impl Iterator<Item = T>,
+    item: impl Fn(&T) -> &RetainedDrawItem,
+) -> impl Iterator<Item = T> {
+    let (mut root, mut dynamic) = (root.peekable(), dynamic.peekable());
+    std::iter::from_fn(move || {
+        let order = |row: &T| {
+            let item = item(row);
+            (item.key, item.kind.order_tie())
+        };
+        match (root.peek(), dynamic.peek()) {
+            (Some(a), Some(b)) if order(a) > order(b) => dynamic.next(),
+            (Some(_), _) => root.next(),
+            _ => dynamic.next(),
+        }
+    })
+}
+
+pub fn merge_camera_draws<'a>(
+    root: impl Iterator<Item = &'a RetainedDrawItem>,
+    dynamic: impl Iterator<Item = &'a RetainedDrawItem>,
+) -> impl Iterator<Item = &'a RetainedDrawItem> {
+    merge_by_order(root, dynamic, |row| *row)
+}
+
 pub struct CameraProductRow<'a> {
     pub item: &'a RetainedDrawItem,
     pub tech: Option<TechType>,
@@ -256,24 +282,14 @@ impl FrameProduct {
             .as_ref()
             .map_or(&[][..], |p| p.ordered_draws.as_slice());
         let dynamic = self.ordered_draws.as_slice();
-        let (mut a, mut b) = (0, 0);
-        std::iter::from_fn(move || {
-            let take_root = match (root.get(a), dynamic.get(b)) {
-                (Some(x), Some(y)) => (x.key, x.kind.order_tie()) <= (y.key, y.kind.order_tie()),
-                (Some(_), None) => true,
-                (None, Some(_)) => false,
-                (None, None) => return None,
-            };
-            if take_root {
-                let i = a;
-                a += 1;
-                Some((i, &root[i]))
-            } else {
-                let i = b;
-                b += 1;
-                Some((root.len() + i, &dynamic[i]))
-            }
-        })
+        merge_by_order(
+            root.iter().enumerate(),
+            dynamic
+                .iter()
+                .enumerate()
+                .map(|(index, item)| (root.len() + index, item)),
+            |row| row.1,
+        )
     }
 
     pub fn camera_items(&self) -> impl Iterator<Item = &RetainedDrawItem> {
@@ -333,7 +349,7 @@ pub struct FrameProductsSnapshot {
     pub world_run_surfs: Vec<u16>,
 
     pub world_run_revision: u64,
-    pub camera_payload_revision: [u64; 2],
+    pub camera_payload_revision: [u64; 4],
     pub camera_lod: Option<ModelLodFrame>,
     pub camera_model_planes: Vec<[f32; 4]>,
 }
@@ -345,7 +361,7 @@ impl FrameProductsSnapshot {
             products: FrameProductKind::ALL.map(FrameProduct::missing),
             world_run_surfs: Vec::new(),
             world_run_revision: 0,
-            camera_payload_revision: [0; 2],
+            camera_payload_revision: [0; 4],
             camera_lod: None,
             camera_model_planes: Vec::new(),
         }

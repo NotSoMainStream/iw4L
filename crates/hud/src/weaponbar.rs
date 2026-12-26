@@ -22,9 +22,10 @@ use crate::ammo::{
 use crate::chrome::{
     ChromeAssets, ChromeFrame, ChromeGapKind, ChromeMenuAnim, ChromeMenuOverrides,
     ChromeMenuPainter, MenuVisOnError, OwnerDrawArgs, OwnerDrawPaint, missing_image_reason,
-    push_owner_pic, push_owner_text, push_owner_text_right_of_rect, tessellate_with_catalog,
+    push_owner_pic, push_owner_text, push_owner_text_from_corner, push_owner_text_right_of_rect,
+    tessellate_with_catalog,
 };
-use crate::draw2d::Draw2dOp;
+use crate::draw2d::{Draw2dOp, Draw2dProvenance};
 use crate::expr_host::{
     HudExprContext, delegate_expr_base, delegate_expr_methods, match_game_ended,
 };
@@ -36,6 +37,10 @@ use crate::weapon_name::localized_weapon_name;
 const EFLAGS_HIDE_AMMO_HUD: u32 = 0x100000;
 const WEAPFLAGS_HIDE_AMMO_HUD: u32 = 0x80;
 const WEAPON_NAME_RIGHT_INSET: f32 = 28.0;
+const OWNERDRAW_REMOTE_ANGLES: i32 = 160;
+const OWNERDRAW_REMOTE_POSITION: i32 = 161;
+pub(crate) const REMOTE_CHOPPER_MENU: &str = "remote_chopper_overlay_hd";
+pub(crate) const REMOTE_CHOPPER_OVERLAY: (&str, [f32; 2]) = ("viper_overlay_mp", [854.0, 480.0]);
 
 fn chrome_error(frame: &ChromeFrame) -> Option<String> {
     if let Some((item, error)) = frame.vis_errors.first() {
@@ -238,6 +243,8 @@ fn paint_owner(
     }
     match args.item.owner_draw {
         145 => paint_heading_tape(state, &args, frame),
+        OWNERDRAW_REMOTE_POSITION => paint_readout(state.ps.origin, &args, frame),
+        OWNERDRAW_REMOTE_ANGLES => paint_readout(state.ps.viewangles, &args, frame),
         190 if state.ps.e_flags & 0x20000 == 0 => OwnerDrawPaint::Painted,
         171..=174 => paint_action_slot(state, args, frame),
         OWNERDRAW_STOCK => paint_stock(state, &args, frame),
@@ -420,6 +427,16 @@ fn paint_heading_tape(
     OwnerDrawPaint::Painted
 }
 
+fn paint_readout(
+    values: [f32; 3],
+    args: &OwnerDrawArgs<'_>,
+    frame: &mut ChromeFrame,
+) -> OwnerDrawPaint {
+    let text = values.map(|value| format!("{value:.0}")).join(" ");
+    let color = [1.0, 1.0, 1.0, args.color[3]];
+    paint_result(push_owner_text_from_corner(args, &text, color, frame))
+}
+
 fn paint_compass_ring(
     state: &OwnerDrawState<'_>,
     args: &OwnerDrawArgs<'_>,
@@ -500,13 +517,11 @@ impl HudPlayerVisInput<'_> {
                     .shellshock(local)
                     .map_or(SCREEN_BLEND_BLURRED, |shock| shock.screen_type),
             ) != 0,
-            weapon_script: weapons
-                .map(|w| {
-                    w.registry()
-                        .script_name_of(get_viewmodel_weapon_index(ps))
-                        .to_owned()
-                })
-                .unwrap_or_default(),
+            weapon_script: shown_weapon(
+                snapshot.and_then(|s| s.meta.script_dvars(local).remote_weapon()),
+                ps,
+                weapons,
+            ),
             ads_javelin: weapons.is_some_and(|w| ads_javelin(ps, w)),
             missilecam: snapshot
                 .and_then(|s| s.meta.for_client(local))
@@ -514,6 +529,21 @@ impl HudPlayerVisInput<'_> {
             emp_jammed: ps.other_flags & 0x400 != 0,
             game_ended: match_game_ended(snapshot),
         }
+    }
+}
+
+fn shown_weapon(
+    remote: Option<&str>,
+    ps: &PlayerState,
+    weapons: Option<&BoundWeapons<'_>>,
+) -> String {
+    match (remote, weapons) {
+        (Some(remote), _) => remote.to_owned(),
+        (None, Some(weapons)) => weapons
+            .registry()
+            .script_name_of(get_viewmodel_weapon_index(ps))
+            .to_owned(),
+        (None, None) => String::new(),
     }
 }
 
@@ -631,11 +661,6 @@ pub(crate) fn update_weaponbar(
     let client = presentation.client_id();
     let meta = snapshot.and_then(|s| s.meta.for_client(client));
     let ammo = weapons.as_ref().and_then(|w| weaponbar_ammo(ps, w, meta));
-    let viewmodel = get_viewmodel_weapon_index(ps);
-    let weapon_script = weapons
-        .as_ref()
-        .map(|w| w.registry().script_name_of(viewmodel))
-        .unwrap_or_default();
     let name = localized_weapon_name(
         selected_weapon_index(ps, net.weapon_select.index),
         weapons.as_ref(),
@@ -644,7 +669,10 @@ pub(crate) fn update_weaponbar(
     let dvars = snapshot
         .map(|s| s.meta.script_dvars(client))
         .unwrap_or_default();
-    let hide_ammo = ammo_hud_hidden(ps) || dvars.int("ammocounterhide").is_some_and(|v| v != 0);
+    let weapon_script = shown_weapon(dvars.remote_weapon(), ps, weapons.as_ref());
+    let hide_ammo = ammo_hud_hidden(ps)
+        || meta.is_some_and(sim::ClientSnapshotMeta::weapon_stowed)
+        || dvars.int("ammocounterhide").is_some_and(|v| v != 0);
     let cg_time = net.frame_clock.time();
     let shock_screen_type = presentation
         .shellshock()
@@ -746,7 +774,7 @@ pub(crate) fn update_weaponbar(
         "dpad_hd",
         "javelin_overlay_hd",
         "missilecam_hud_hd",
-        "remote_chopper_overlay_hd",
+        REMOTE_CHOPPER_MENU,
         "ac130_hud_hd",
     ] {
         if menu_name == "dpad_hd" && host.ctx.in_killcam {
@@ -836,7 +864,20 @@ pub(crate) fn update_weaponbar(
         }
     }
 
-    let quads = tessellate_with_catalog(&list, Some(catalog));
+    let mut quads = tessellate_with_catalog(&list, Some(catalog));
+    for cmd in list.cmds.iter().filter(|cmd| {
+        matches!(
+            cmd.provenance,
+            Draw2dProvenance::OwnerDraw(OWNERDRAW_REMOTE_ANGLES | OWNERDRAW_REMOTE_POSITION)
+        )
+    }) {
+        for quad in quads
+            .iter_mut()
+            .filter(|quad| quad.provenance == cmd.provenance)
+        {
+            quad.turn_upright([cmd.x, cmd.y]);
+        }
+    }
     if !quads.is_empty() {
         hud.pass.weaponbar = TessJob::Quads(quads);
     }

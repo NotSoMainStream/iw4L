@@ -97,7 +97,7 @@ pub(crate) fn capsule(
 /// A query in a read-only batch whose caller has already settled collision.
 /// No script, animation or entity writes may occur between settling and this call.
 pub(crate) fn capsule_settled(
-    world: &mut crate::SimWorld,
+    world: &crate::SimWorld,
     input: movement_iw4::GroundTraceInput,
     ignored: &[u64],
 ) -> clipmap_iw4::trace::Trace {

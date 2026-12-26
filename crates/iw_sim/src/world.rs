@@ -17,6 +17,7 @@ pub use timeline::SimTimeline;
 
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
 use playerstate_iw4::{AnimPair, PlayerState};
+use rayon::prelude::*;
 
 use crate::bullet_collision::{EntityCollisionCapabilities, LinkedBrushCollisionBrush};
 use crate::equipment::{EquipmentRuntimeFacts, ProjectileImpact, ProjectileState};
@@ -29,11 +30,14 @@ use crate::match_state::{
 use crate::player_anim_script::PlayerAnimScript;
 use crate::snapshot::Snapshot;
 use crate::spawn::MatchBootstrap;
+use crate::trace_geometry::TraceGeometry;
 use crate::world_objects::WorldObjectState;
 use crate::{WeaponScriptSounds, WeaponSetup};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use weapon_iw4::WeaponCombatFacts;
+
+const TRACE_GEOM_CHUNK: usize = 32;
 
 #[derive(
     Clone,
@@ -133,6 +137,7 @@ pub struct SimState {
     player_bodies: PlayerBodyRuntime,
     rows: FlatSimRows,
     entity_collision_capabilities: Vec<EntityCollisionCapabilities>,
+    trace_geometry: std::sync::OnceLock<TraceGeometry>,
     collision_runtime: CollisionRuntime,
 }
 
@@ -242,6 +247,7 @@ impl Default for SimState {
             portal_clearance_job: None,
             player_bodies: PlayerBodyRuntime::default(),
             entity_collision_capabilities: Vec::new(),
+            trace_geometry: std::sync::OnceLock::new(),
             collision_runtime: CollisionRuntime::default(),
             rows: FlatSimRows::default(),
         };
@@ -288,6 +294,7 @@ impl SimState {
         self.rows = prepared.rows;
         self.player_bodies = prepared.player_bodies;
         self.entity_collision_capabilities = prepared.runtime.entity_collision_capabilities;
+        self.trace_geometry.take();
         self.collision_runtime = prepared.runtime.collision_runtime;
         // Retire the worker rather than transplanting a live asynchronous job.
         self.portal_clearance_job = None;
@@ -871,6 +878,36 @@ impl SimState {
         self.content.vehicle_motion().get(name).copied()
     }
 
+    pub(crate) fn vehicle_definitions(&self) -> impl Iterator<Item = &str> {
+        self.content.vehicle_motion().keys().map(String::as_str)
+    }
+
+    pub(crate) fn rotor_clip(&self, helicopter: &str) -> Option<String> {
+        let rotors = || {
+            self.content
+                .script_model_anims()
+                .keys()
+                .filter(|name| name.contains("rotor"))
+        };
+        rotors()
+            .find(|name| name.replace('_', "").contains(helicopter))
+            .or_else(|| rotors().next())
+            .cloned()
+    }
+
+    pub fn helicopter_models(&self) -> Vec<String> {
+        crate::script::host::vehicles::flight::helicopter_models(
+            self.model_library
+                .iter()
+                .filter(|(_, model)| model.is_some())
+                .map(|(name, _)| name.as_str()),
+        )
+    }
+
+    pub fn flyable_model(&self, requested: &str) -> Result<String, String> {
+        crate::script::host::vehicles::flight::choose_model(&self.helicopter_models(), requested)
+    }
+
     pub fn vehicle_engine(&self, name: &str) -> Option<&asset_core::VehicleEngineSounds> {
         self.content.vehicle_engine().get(name)
     }
@@ -885,7 +922,12 @@ impl SimState {
     }
 
     pub fn weapon_index_by_script_name(&self, name: &str) -> Option<u32> {
-        if let Some(&weapon) = self.content.weapons().weapon_script_aliases.get(name) {
+        if let Some(&weapon) = self
+            .content
+            .weapons()
+            .weapon_script_aliases
+            .get(&name.to_ascii_lowercase())
+        {
             return Some(weapon);
         }
         self.content
@@ -1331,7 +1373,13 @@ impl SimState {
         self.rows.collision_revision
     }
 
+    fn trace_geometry(&self) -> &TraceGeometry {
+        self.trace_geometry
+            .get_or_init(|| TraceGeometry::of(&self.content, &self.entity_collision_capabilities))
+    }
+
     fn bump_collision_revision(&mut self) {
+        self.trace_geometry.take();
         self.rows.collision_revision = self
             .rows
             .collision_revision
@@ -1355,6 +1403,17 @@ impl SimState {
             .ok()?;
         self.bump_collision_revision();
         Some(&mut self.entity_collision_capabilities[index])
+    }
+
+    pub(crate) fn collision_owner(
+        &self,
+        id: ScriptModelId,
+    ) -> Option<&EntityCollisionCapabilities> {
+        let range = collision_owner_range(
+            &self.entity_collision_capabilities,
+            crate::AuthorityModelOwner::ScriptModel(id),
+        );
+        self.entity_collision_capabilities[range].first()
     }
 
     pub(crate) fn collision_owners_mut(
@@ -1451,7 +1510,7 @@ impl SimState {
         crate::collision_scene::trace_native_scene(
             &self.content,
             &self.rows.world_objects,
-            &self.entity_collision_capabilities,
+            self.trace_geometry(),
             input,
             false,
             exclude.as_slice(),
@@ -1540,7 +1599,7 @@ impl SimState {
         crate::collision_scene::trace_native_scene(
             &self.content,
             &self.rows.world_objects,
-            &self.entity_collision_capabilities,
+            self.trace_geometry(),
             input,
             ignore_glass,
             exclude.as_slice(),
@@ -1556,7 +1615,7 @@ impl SimState {
         crate::collision_scene::trace_native_scene(
             &self.content,
             &self.rows.world_objects,
-            &self.entity_collision_capabilities,
+            self.trace_geometry(),
             input,
             false,
             exclude,
@@ -2207,17 +2266,20 @@ impl SimState {
         });
     }
 
+    fn entity_trace_geoms(&self) -> Vec<crate::bullet_collision::EntityCollisionTraceGeom> {
+        self.entity_collision_capabilities
+            .par_iter()
+            .with_min_len(TRACE_GEOM_CHUNK)
+            .map(EntityCollisionCapabilities::trace_geom)
+            .collect()
+    }
+
     pub fn record_entity_collision_history(&mut self, tick: Tick) {
         use crate::bullet_collision::{EntityCollisionEpoch, EntityCollisionFrame, HistoryPhase};
-        let rows = self
-            .entity_collision_capabilities
-            .iter()
-            .map(|capabilities| {
-                let mut row = capabilities.trace_geom();
-                row.epoch = EntityCollisionEpoch::Historical { frame: tick };
-                row
-            })
-            .collect();
+        let mut rows = self.entity_trace_geoms();
+        for row in &mut rows {
+            row.epoch = EntityCollisionEpoch::Historical { frame: tick };
+        }
         self.collision_runtime
             .entities
             .push_frame(EntityCollisionFrame {
@@ -2234,11 +2296,7 @@ impl SimState {
         poses: Option<&[crate::bullet_collision::PlayerCollisionPose]>,
     ) -> crate::bullet_collision::TraceOutcome {
         use crate::bullet_collision::{BulletTraceQuery, TraceOutcome, trace_simulation_ray};
-        let geoms: Vec<_> = self
-            .entity_collision_capabilities
-            .iter()
-            .map(EntityCollisionCapabilities::trace_geom)
-            .collect();
+        let geoms = self.entity_trace_geoms();
         let players = poses.unwrap_or_else(|| {
             self.collision_runtime
                 .players
@@ -3025,17 +3083,17 @@ pub(crate) fn clip_move_to_model_brushes(
     clip_move_to_model_brushes_shape(hit, brushes, input, clipmap_iw4::trace::TraceShape::Capsule)
 }
 
-pub(crate) fn clip_move_to_model_brushes_shape(
+pub(crate) fn clip_move_to_model_brushes_shape<'a>(
     mut hit: clipmap_iw4::trace::Trace,
-    brushes: &[SimBrush],
+    brushes: impl IntoIterator<Item = &'a SimBrush>,
     input: movement_iw4::GroundTraceInput,
     shape: clipmap_iw4::trace::TraceShape,
 ) -> clipmap_iw4::trace::Trace {
-    if hit.fraction == 0.0 || brushes.is_empty() {
+    if hit.fraction == 0.0 {
         return hit;
     }
     let other = clipmap_iw4::trace::trace_shape(
-        brushes.iter().map(clipmap_iw4::brush_ref),
+        brushes.into_iter().map(clipmap_iw4::brush_ref),
         input.start,
         input.end,
         input.mins,

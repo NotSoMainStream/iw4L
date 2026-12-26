@@ -1259,7 +1259,7 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
     let has_world = &d.frame.lifecycle;
     let ambient_booted = &d.audio.map_ambient_booted;
     let presented = &d.net.presented;
-    let authority = d.net.authority_world.as_ref();
+    let authority = || d.net.authority_world.as_ref();
     let clock = &d.net.authority_clock;
     let adopted = &d.net.last_adopted;
     let client_clock = &d.net.client_clock;
@@ -1330,11 +1330,11 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 "presented move target",
             ),
             WaitKind::Playing => (
-                authority.is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
+                authority().is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
                 "match Playing",
             ),
             WaitKind::MatchEnd => (
-                authority.is_some_and(|world| {
+                authority().is_some_and(|world| {
                     matches!(
                         world.0.phase(),
                         sim::MatchPhase::Intermission | sim::MatchPhase::PostGame
@@ -1343,17 +1343,25 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 "match ended",
             ),
             WaitKind::Alive(client, life) => (
-                authority
+                authority()
                     .and_then(|world| world.0.client_meta(*client))
                     .is_some_and(|meta| {
                         meta.lifecycle == sim::ClientLifecycle::Alive && meta.life_sequence != *life
                     }),
                 "newer life Alive",
             ),
-            WaitKind::Ticks(until) => (
-                clock.tick.wrapping_sub(*until) < u32::MAX / 2,
+            WaitKind::Ticks(until, count) => (
+                until.wrapping_sub(clock.tick).wrapping_sub(1) >= *count,
                 "authority tick reached",
             ),
+            WaitKind::Notify(name, deadline, count) => {
+                let arrived = sim::script::host::probe::seen(name);
+                let late = deadline.wrapping_sub(clock.tick).wrapping_sub(1) >= *count;
+                if late && !arrived {
+                    sim::script::host::probe::missed(name);
+                }
+                (arrived || late, if arrived { "arrived" } else { "gave up" })
+            }
             WaitKind::SessionWorld | WaitKind::SessionTorn => {
                 (false, "session transaction completed")
             }
@@ -1368,7 +1376,7 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             dispatch.release();
         } else {
             hold.elapsed += time.delta_secs();
-            let timeout = if matches!(hold.until, WaitKind::MatchEnd) {
+            let timeout = if matches!(hold.until, WaitKind::MatchEnd | WaitKind::Notify(..)) {
                 3600.0
             } else {
                 WAIT_TIMEOUT_SECS
@@ -1451,7 +1459,8 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             let rss = asset_transport::process_resident_bytes()
                 .map(|bytes| format!(" rss_mib={}", bytes >> 20))
                 .unwrap_or(String::new());
-            let facts = mark_match_facts(authority, clock, presented, local, adopted, client_clock);
+            let facts =
+                mark_match_facts(authority(), clock, presented, local, adopted, client_clock);
             let line = format!(
                 "benchmark-mark: pid={} seq={} ns={ns} label={label}{rss}{facts}",
                 std::process::id(),
@@ -1470,7 +1479,13 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
         }
         if command.name == "wait" {
             match parse_wait_args(&command.args) {
-                WaitKind::Ticks(n) => dispatch.wait(WaitKind::Ticks(clock.tick.wrapping_add(n))),
+                WaitKind::Ticks(n, _) => {
+                    dispatch.wait(WaitKind::Ticks(clock.tick.wrapping_add(n), n));
+                }
+                WaitKind::Notify(name, ticks, _) => {
+                    let deadline = clock.tick.wrapping_add(ticks);
+                    dispatch.wait(WaitKind::Notify(name, deadline, ticks));
+                }
                 WaitKind::Seconds(secs) if secs <= 0.0 || !secs.is_finite() => {}
                 until => dispatch.wait(until),
             }

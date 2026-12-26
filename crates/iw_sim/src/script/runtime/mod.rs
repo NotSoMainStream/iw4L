@@ -20,6 +20,8 @@ pub use table::ScriptTable;
 /// Instructions one resumed thread may run before it is killed as a runaway loop.
 /// Level startup runs in one frame and needs over a million on the larger maps.
 pub(super) const INSTRUCTION_BUDGET: usize = 16 * 1_000_000;
+const CAMPAIGN_ERROR_COST: usize = INSTRUCTION_BUDGET / 1_000;
+const CAMPAIGN_STEP_ERRORS: usize = 20_000;
 
 pub(crate) fn take_signals(world: &mut World) -> Vec<Arc<str>> {
     std::mem::take(&mut world.round_script.vm.signals)
@@ -129,6 +131,7 @@ fn frame(
         stack_base,
         receiver,
         locals,
+        has_endon: false,
     }
 }
 
@@ -1227,6 +1230,7 @@ fn instruction(
             let name = event_name(pop(thread)?)?;
             let receiver = event_receiver(pop(thread)?)?;
             let frame = thread.frames.len() - 1;
+            thread.frames[frame].has_endon = true;
             world.round_script.vm.waiters.push(Waiter {
                 receiver,
                 name,
@@ -1238,10 +1242,12 @@ fn instruction(
             let value = pop(thread)?;
             let depth = thread.frames.len() - 1;
             let serial = thread.serial;
-            world.round_script.vm.waiters.retain(|w| {
-                w.thread != serial
-                    || !matches!(w.kind, WaiterKind::Endon { frame } if frame >= depth)
-            });
+            if depth == 0 || thread.frames[depth].has_endon {
+                world.round_script.vm.waiters.retain(|w| {
+                    w.thread != serial
+                        || !matches!(w.kind, WaiterKind::Endon { frame } if frame >= depth)
+                });
+            }
             let frame = thread
                 .frames
                 .pop()
@@ -1372,6 +1378,7 @@ fn notify(
     arguments: &[Value],
     now: i64,
 ) -> Result<(), String> {
+    super::host::probe::notified(world, receiver, name, arguments, now);
     if *receiver == Value::Object(0) {
         world.round_script.vm.signals.push(name.clone());
     }
@@ -1658,7 +1665,8 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
                     .clone()
             })
             .collect();
-        if terminal(&fault.message) {
+        let campaign = world.round_script.profile == asset_core::RuntimeProfile::Campaign;
+        if terminal(&fault.message, campaign) {
             world.round_script.vm.fault = Some(fault);
             break;
         }
@@ -1672,6 +1680,18 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
             thread.stack.clear();
             thread.state = ThreadState::Complete;
             break;
+        }
+        if campaign {
+            let step = &mut world.round_script.vm.step_errors;
+            if step.0 != now {
+                *step = (now, 0);
+            }
+            step.1 += 1;
+            budget = if step.1 > CAMPAIGN_STEP_ERRORS {
+                0
+            } else {
+                budget.saturating_sub(CAMPAIGN_ERROR_COST)
+            };
         }
         // The failed operation leaves undefined in place of
         // its results and the thread carries on.
@@ -1725,8 +1745,8 @@ fn stack_effect(op: &Op) -> (usize, usize) {
     }
 }
 
-fn terminal(message: &str) -> bool {
-    message.starts_with("unimplemented native: ")
+fn terminal(message: &str, campaign: bool) -> bool {
+    (message.starts_with("unimplemented native: ") && !campaign)
         || message.starts_with("invalid IR")
         || message.contains("identifier exhausted")
         || message == "vehicle pool exhausted"
@@ -1749,6 +1769,7 @@ fn report(world: &mut World, fault: &Fault) {
         perf::instant!("gsc_runtime_error", "iw4l.sim",
             "site" => site.as_str(), "function" => fault.location.function.as_str(),
             "fault" => fault.message.as_str());
+        super::host::probe::error(&site, &fault.location.function, &fault.message);
         diag::warn!(Sim, "gsc: script runtime error: {fault}");
         diag::script_boundary(
             "runtime_error",
@@ -1924,6 +1945,12 @@ impl RoundScript {
             pending.push(Value::Object(slot.object));
             pending.extend(slot.link.as_ref().map(|link| Value::Object(link.parent)));
             pending.extend(slot.ground_reference.entity.map(Value::Object));
+            pending.extend(
+                slot.piloting
+                    .iter()
+                    .flat_map(|pilot| pilot.mission_entities())
+                    .map(Value::Object),
+            );
             pending.extend(slot.presented.values().flatten().cloned());
         }
         for answers in self.menu_answers.values() {

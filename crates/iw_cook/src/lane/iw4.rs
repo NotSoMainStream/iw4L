@@ -307,6 +307,14 @@ impl Iw4Lane {
             stage.fail();
             let dm_spawns = dm_spawn_points(&stream);
 
+            let triggers = asset_world::trigger_models(&stream);
+            let collision = clip.or_else(|| {
+                (!triggers.is_empty()).then(|| asset_world::ClipCollision {
+                    trigger_models: triggers,
+                    ..Default::default()
+                })
+            });
+
             let arena_bytes = memory.total_bytes();
             drop(memory);
             return LoadedWorld {
@@ -325,10 +333,11 @@ impl Iw4Lane {
                     film_vision,
                     film_visions,
                     createart_name,
+                    map_xmodel_scene_assets: map_xmodels.into_scene_assets(),
                     policy: WorldDrawPolicy::iw4(),
                     ..PreparedWorld::empty(WorldDrawPolicy::iw4())
                 },
-                collision: clip,
+                collision,
                 spawns: dm_spawns,
                 bodies,
                 fpv_meshes,
@@ -549,9 +558,55 @@ fn load_characters(
     Ok((sink.bodies, sink.materials, sink.xanims))
 }
 
+fn load_vehicles(path: &Path, image: &ZoneImage) -> Result<crate::VehicleAssets, String> {
+    let mut memory = ZoneMemory::for_header(&image.header().map_err(|e| e.to_string())?);
+    let mut stream = memory.stream(&image.bytes).map_err(|e| e.to_string())?;
+    let mut sink = CommonWalkSink::default();
+    sink.set_capture_ns(image.game);
+    sink.set_capture_zone(asset_core::ZoneOwner::from_zone_path(path));
+    let sound = asset_audio::ZoneSoundCapture::for_map(path, image.game, "vehicle");
+    sink.sound = Some(sound);
+    load_zone(&mut stream, &mut sink).map_err(|e| e.to_string())?;
+    let sound = sink
+        .sound
+        .take()
+        .ok_or("sound capture missing")?
+        .finish(Ok(()))?;
+    sink.weapons.resolve_reticles(&sink.materials);
+    sink.weapons.resolve_projectile_fx_edges(&sink.fx);
+    for key in sink.weapons.projectile_model_hints() {
+        if !sink.projectile_meshes.contains(key.namespace, &key.name)
+            && let Some(model) = sink.world_weapons.get(key.namespace, &key.name)
+        {
+            sink.projectile_meshes.absorb_world_weapon(model);
+        }
+    }
+    let mut weapons = sink.weapons.into_build();
+    weapons.resolve_zone_combat_fx(&sink.fx, &sink.tracers);
+    Ok(crate::VehicleAssets {
+        models: sink.scene_models,
+        materials: sink.materials,
+        weapons: crate::MapWeaponAssets {
+            weapons,
+            world_models: Default::default(),
+            projectiles: sink.projectile_meshes,
+            tracers: sink.tracers,
+        },
+        fx: sink.fx,
+        fx_models: sink.fx_models,
+        impact_fx: sink.impact_fx.take_table(),
+        sound,
+        strings: Default::default(),
+    })
+}
+
 impl ZoneLane for Iw4Lane {
     fn character_loader(&self) -> Option<crate::CharacterLoader> {
         Some(load_characters)
+    }
+
+    fn vehicle_loader(&self) -> Option<crate::VehicleLoader> {
+        Some(load_vehicles)
     }
 
     fn game(&self) -> FamilyId {

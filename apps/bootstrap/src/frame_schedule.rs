@@ -120,7 +120,8 @@ pub(crate) fn pre_update(s: &mut EngineState, has_shell_common: bool) {
 
 pub(crate) fn fixed_update(s: &mut EngineState) {
     net::schedule::fixed_begin_and_advance(&s.frame, &mut s.net);
-    bots::fixed_think(&s.frame, &mut s.net, &mut s.bots);
+    let clock = s.net.authority_clock;
+    bots::fixed_think(&s.frame, &mut s.net, &mut s.bots, clock);
     net::schedule::fixed_step_and_fanout(&mut s.frame, &mut s.net);
     replay::fixed_record_server_tick(&s.frame, &s.net, &mut s.replay);
     net::schedule::fixed_bookkeeping(&s.frame, &mut s.net);
@@ -153,6 +154,10 @@ pub(crate) fn update(s: &mut EngineState) {
     s.flush_net_entity_events();
     audio::update_predict_audio(&s.frame, &s.net, &mut s.audio);
     net::schedule::update_send(&s.frame, &mut s.net);
+    if let Some(clock) = net::schedule::update_early_step(&s.frame, &mut s.net) {
+        bots::fixed_think(&s.frame, &mut s.net, &mut s.bots, clock);
+        net::schedule::update_start_early_step(&s.frame, &mut s.net, clock);
+    }
 
     // Present: wake, admission, physics, camera, HUD, FPV
     {

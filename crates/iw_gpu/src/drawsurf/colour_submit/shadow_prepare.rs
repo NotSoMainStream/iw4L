@@ -2209,6 +2209,7 @@ impl ShadowSubmitScratch {
         if let Some(key) = self.pending_sun_key.take() {
             self.cached_sun = (sun.miss == 0 && sun.ready).then(|| (key, sun.clone()));
         }
+        recorder.context.split();
         let spot = recorder.record_shadowmap_spot(
             spot_prepared,
             &mut self.spot_cache,

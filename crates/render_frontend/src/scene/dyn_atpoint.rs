@@ -24,23 +24,13 @@ impl DynAtPointLookup {
     }
 
     pub fn fallback(&self, mid: [f32; 3], box_half: Option<[f32; 3]>) -> u8 {
-        let (Some(half), Some(regions)) = (box_half, self.light_region_hulls.as_ref()) else {
-            return LIGHT_GRID_ATPOINT_EMPTY_PRIMARY;
-        };
-        for (i, (light, hulls)) in self
-            .primary_light_cull
-            .iter()
-            .zip(regions)
-            .enumerate()
-            .skip(self.sun_primary_light_count.saturating_add(1) as usize)
-        {
-            if !lighting_iw4::cull_box_from_primary_light(light, mid, half)
-                && !region_culls_box(hulls, light.origin, mid, half)
-            {
-                return i as u8;
-            }
-        }
-        0
+        lookup_fallback(
+            &self.primary_light_cull,
+            self.sun_primary_light_count,
+            self.light_region_hulls.as_deref(),
+            mid,
+            box_half,
+        )
     }
 
     #[must_use]
@@ -84,6 +74,28 @@ impl DynAtPointLookup {
         }
         closest
     }
+}
+
+pub(crate) fn lookup_fallback(
+    lights: &[PrimaryLightCull],
+    sun_primary_light_count: u32,
+    regions: Option<&[Vec<asset_world::WorldLightRegionHull>]>,
+    mid: [f32; 3],
+    box_half: Option<[f32; 3]>,
+) -> u8 {
+    let (Some(half), Some(regions)) = (box_half, regions) else {
+        return LIGHT_GRID_ATPOINT_EMPTY_PRIMARY;
+    };
+    lights
+        .iter()
+        .zip(regions)
+        .enumerate()
+        .skip(sun_primary_light_count.saturating_add(1) as usize)
+        .find(|(_, (light, hulls))| {
+            !lighting_iw4::cull_box_from_primary_light(light, mid, half)
+                && !region_culls_box(hulls, light.origin, mid, half)
+        })
+        .map_or(0, |(i, _)| i as u8)
 }
 
 fn region_culls_box(

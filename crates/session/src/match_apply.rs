@@ -1185,6 +1185,10 @@ fn preflight_match_install(
         script_dvars.push(("xblive_privatematch".into(), "1".into()));
     }
     script_dvars.push(("mapname".into(), zone.to_owned()));
+    if profile == asset_core::RuntimeProfile::Campaign && zone.starts_with("so_") {
+        script_dvars.push(("specialops".into(), "1".into()));
+        script_dvars.push(("g_specialops".into(), "1".into()));
+    }
     script_dvars.push(("g_gametype".into(), gametype.to_owned()));
     script_dvars.push(("sv_maxclients".into(), "18".into()));
     for (name, value) in rules.map_or(&[][..], |rules| &rules.0) {
@@ -1690,6 +1694,7 @@ pub fn sim_clip_map(
             contents: brush.contents,
             plane_surface_flags: brush.plane_surface_flags.clone(),
             glass_encoded: brush.glass_encoded,
+            bounds: clipmap_iw4::trace::BrushBounds::of_planes(&brush.planes),
         })
         .collect();
     let bsp = sim::SimClipBsp {
@@ -1969,7 +1974,7 @@ fn install_match_collision(
         .entity_collision_capabilities()
         .iter()
         .filter_map(|capabilities| capabilities.dobj.as_ref())
-        .filter_map(|state| state.current_collision.as_ref())
+        .filter_map(|state| state.collision())
         .map(|geometry| geometry.bones.len())
         .sum::<usize>();
     diag::info!(

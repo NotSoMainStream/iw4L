@@ -26,8 +26,18 @@ pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
                 .usage("move <x> <y> <z> [yaw] [pitch] — write player origin (needs cheats)"),
         );
     }
+    registry.register(crate::CommandSpec::new("probe").usage(sim::script::host::probe::USAGE));
     registry.register(crate::CommandSpec::new("noclip").usage(
         "noclip — toggle flight through walls; jump up, crouch down, sprint faster (needs cheats)",
+    ));
+    registry.register(crate::CommandSpec::new("littlebird").usage(
+        "littlebird [list | <model>] — spawn and fly a helicopter this level loads; repeat to remove it (needs cheats)",
+    ));
+    registry.register(crate::CommandSpec::new("blackhawk").usage(
+        "blackhawk — fly the Black Hawk. Melee cycles chase, cockpit and side gunner views (needs cheats)",
+    ));
+    registry.register(crate::CommandSpec::new("apache").usage(
+        "apache — spawn and fly the Chopper Gunner Apache; melee enters its gunner view; repeat to remove it (needs cheats)",
     ));
     if registry.resolve("god").is_none() {
         registry.register(
@@ -183,6 +193,58 @@ pub(crate) fn route_debug_move_commands(
                     continue;
                 }
                 console.echo_line(format!("{}: queued toggle", cmd.name));
+            }
+            "littlebird" | "apache" | "blackhawk" => {
+                let requested = match cmd.args.as_slice() {
+                    [] if cmd.name == "apache" || cmd.name == "blackhawk" => cmd.name.as_str(),
+                    [] => "",
+                    [model] => model.as_str(),
+                    _ => {
+                        console.echo_line("usage: littlebird [list | <model>]");
+                        continue;
+                    }
+                };
+                if let Some(world) = net.authority_world.as_ref() {
+                    if requested == "list" {
+                        let models = world.0.helicopter_models();
+                        console.echo_line(if models.is_empty() {
+                            "littlebird: this level loads no helicopter models".into()
+                        } else {
+                            format!("littlebird: {}", models.join(", "))
+                        });
+                        continue;
+                    }
+                    if !world.0.is_piloting(client_id)
+                        && let Err(error) = world.0.flyable_model(requested)
+                    {
+                        console.echo_line(format!("littlebird: {error}"));
+                        continue;
+                    }
+                }
+                let Some(model) = sim::menu_response_field(requested) else {
+                    console.echo_line("littlebird: model name is too long");
+                    continue;
+                };
+                if !require_alive(net, console, client_id, "littlebird")
+                    || !queue_cheat_action(
+                        net,
+                        console,
+                        client_id,
+                        "littlebird",
+                        ClientAction::ToggleHelicopter { model },
+                    )
+                {
+                    continue;
+                }
+                console.echo_line("littlebird: queued toggle");
+            }
+            "probe" => {
+                if require_cheats(net, console, "probe") {
+                    console.echo_line(match sim::script::host::probe::order(&cmd.args) {
+                        Ok(order) => format!("probe: {order}"),
+                        Err(error) => format!("probe: {error}"),
+                    });
+                }
             }
             "end_grace_period" => {
                 if !queue_cheat_action(

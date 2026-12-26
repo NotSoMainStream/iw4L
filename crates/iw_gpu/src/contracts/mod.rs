@@ -41,7 +41,7 @@ pub use portal::{
 pub use products::{
     FrameMaterialRefusal, FrameProduct, FrameProductKind, FrameProductStatus,
     FrameProductsSnapshot, MissingProductCause, ModelLodFrame, ModelLodOwner, ProductTarget,
-    SourceRevisions, SpotShadowFrameSlot, publish_rows,
+    SourceRevisions, SpotShadowFrameSlot, merge_camera_draws, publish_rows,
 };
 pub use retained::{
     BspCameraLane, DEPTH_RANGE_BAND, GFX_DEPTH_RANGE_FULL, GFX_DEPTH_RANGE_SCENE,

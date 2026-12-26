@@ -589,6 +589,54 @@ impl MaterialCatalog {
             .collect()
     }
 
+    pub fn into_subset(mut self, keep: &std::collections::BTreeSet<usize>) -> (Self, Vec<usize>) {
+        let mut images: Vec<_> = std::mem::take(&mut self.defs.images)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut image_ids = vec![None; images.len()];
+        let mut kept_images = Vec::new();
+        let mut order = Vec::new();
+        let mut materials = Vec::new();
+        for (index, mut material) in std::mem::take(&mut self.defs.materials)
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| keep.contains(index))
+        {
+            for texture in &mut material.textures {
+                texture.image = texture.image.and_then(|old| {
+                    if let Some(image) = images.get_mut(old)?.take() {
+                        image_ids[old] = Some(kept_images.len());
+                        kept_images.push(image);
+                    }
+                    image_ids[old]
+                });
+            }
+            order.push(index);
+            materials.push(material);
+        }
+        let techsets: std::collections::HashSet<_> = materials
+            .iter()
+            .flat_map(|material| {
+                let name = material.technique_set.as_str();
+                [
+                    (material.namespace, name.to_owned()),
+                    (
+                        material.namespace,
+                        alternate_techset_name(material.namespace, name),
+                    ),
+                ]
+            })
+            .collect();
+        self.defs
+            .techsets
+            .retain(|facts| techsets.contains(&(facts.namespace, facts.name.as_str().to_owned())));
+        self.defs.images = kept_images;
+        self.defs.materials = materials;
+        self.names = Default::default();
+        (self, order)
+    }
+
     pub fn absorb_missing_reals(&mut self, donor: MaterialCatalog) {
         let MaterialCatalog {
             defs:

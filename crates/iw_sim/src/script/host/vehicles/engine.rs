@@ -88,11 +88,12 @@ impl Engine {
             self.phase,
             Phase::Idle | Phase::Rising(_) | Phase::Sustain | Phase::Falling(_)
         ) {
-            // Independent audio model: crossfade each authored low/high pair by path speed.
+            // Independent audio model: the authored pitches pair idle_high with engine_low at rest
+            // and idle_low with engine_high at speed.
             let t = self.speed_fraction;
             for (slot, alias, gain) in [
-                (1, self.sounds.idle_low.as_deref(), 1.0 - t),
-                (2, self.sounds.idle_high.as_deref(), t),
+                (1, self.sounds.idle_low.as_deref(), t),
+                (2, self.sounds.idle_high.as_deref(), 1.0 - t),
                 (3, self.sounds.engine_low.as_deref(), 1.0 - t),
                 (4, self.sounds.engine_high.as_deref(), t),
             ] {

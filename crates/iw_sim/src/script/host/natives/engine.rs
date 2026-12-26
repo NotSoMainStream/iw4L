@@ -6,6 +6,7 @@ use super::super::model_state::player_appearance;
 use super::super::players;
 use super::super::presence;
 use super::super::triggers;
+use super::super::vehicles;
 use super::iw4::precache;
 use crate::SimWorld as World;
 use crate::bullet_collision::{
@@ -476,8 +477,18 @@ fn fx_on_tag(
     let name = name(world, int(args, 0)?)?;
     let entity = arg(args, 1)?.clone();
     let tag = string(args, 2)?;
-    let presence = runtime(world).presence_of(&entity);
-    let fallback = (origin_of(world, &entity)?, [0.0, 0.0, 1.0]);
+    named_fx_on_tag(world, &name, &entity, &tag, kind)
+}
+
+pub(crate) fn named_fx_on_tag(
+    world: &mut World,
+    name: &str,
+    entity: &Value,
+    tag: &str,
+    kind: entity_iw4::EntityEventKind,
+) -> Result<Value, String> {
+    let presence = runtime(world).presence_of(entity);
+    let fallback = (origin_of(world, entity)?, [0.0, 0.0, 1.0]);
     let frame = presence::settled(world);
     let number = presence.and_then(|id| frame.gentity_number(id));
     let content = frame.content();
@@ -491,7 +502,7 @@ fn fx_on_tag(
             .as_ref()
             .map(|dobj| {
                 let pose = dobj
-                    .tag_world_matrix(&tag)
+                    .tag_world_matrix(tag)
                     .and_then(|pose| content.scene_model_transform(owner, pose))
                     .map(|pose| {
                         (
@@ -499,12 +510,12 @@ fn fx_on_tag(
                             pose.x_axis.truncate().normalize_or_zero().to_array(),
                         )
                     });
-                (dobj.tag_bone(&tag), pose)
+                (dobj.tag_bone(tag), pose)
             })
     });
     let (bone, pose) = dobj.unwrap_or((None, None));
     let (origin, direction) = pose.unwrap_or(fallback);
-    let index = frame.effect_name_index(&name);
+    let index = frame.effect_name_index(name);
     match (number, bone.and_then(|bone| i32::try_from(bone).ok())) {
         (Some(number), Some(bone)) => {
             let tick = world.step_request.as_ref().expect("step_request").tick;
@@ -894,7 +905,9 @@ fn register_entities(registry: &mut NativeRegistry) {
             let classname = string(args, 0)?;
             let origin = vector(args, 1)?;
             let flags = optional(args, 2, int)?.unwrap_or(0);
-            if !matches!(
+            let campaign = runtime(world).profile == asset_core::RuntimeProfile::Campaign;
+            let weapon = campaign && classname.starts_with("weapon_");
+            if !weapon && !matches!(
                 classname.as_str(),
                 "script_origin"
                     | "script_model"
@@ -931,6 +944,10 @@ fn register_entities(registry: &mut NativeRegistry) {
             entity.presence = presence;
             if let Some(number) = number {
                 entity.number = number;
+            }
+            if weapon && let Err(error) = super::super::weapons::items::place(world, id, &classname) {
+                world.round_script.delete_entity(id);
+                return Err(error);
             }
             Ok(Value::Object(id))
         },
@@ -1123,10 +1140,12 @@ fn set_aim_assist(world: &mut World, receiver: &Value, enabled: bool) -> Result<
         return Err("aim assist: requires campaign entity contract".into());
     }
     let entity = runtime.entities.get_mut(&id).unwrap();
-    if !matches!(
-        entity.classname.as_ref(),
-        "script_model" | "script_brushmodel"
-    ) {
+    if entity.kind != EntityKind::Vehicle
+        && !matches!(
+            entity.classname.as_ref(),
+            "script_model" | "script_brushmodel"
+        )
+    {
         return Err("aim assist: entity is not a script mover".into());
     }
     entity.aim_assist = enabled;
@@ -1198,17 +1217,6 @@ fn register_appearance(registry: &mut NativeRegistry) {
             e.hidden_from = 0;
         })
     }
-    fn visibility_and_solidity(
-        world: &mut World,
-        receiver: &Value,
-        hidden: bool,
-    ) -> Result<Value, String> {
-        with_entity(world, receiver, |e| {
-            e.hidden = hidden;
-            e.shown_to = 0;
-            e.solid = !hidden;
-        })
-    }
     entity_methods!(registry, result;
         "hide" => |world, receiver, _| visibility(world, receiver, true),
         "show" => |world, receiver, _| visibility(world, receiver, false),
@@ -1222,8 +1230,8 @@ fn register_appearance(registry: &mut NativeRegistry) {
         },
         "solid" => |world, receiver, _| with_entity(world, receiver, |e| e.solid = true),
         "notsolid" => |world, receiver, _| with_entity(world, receiver, |e| e.solid = false),
-        "invisiblenotsolid" => |world, receiver, _| visibility_and_solidity(world, receiver, true),
-        "visiblesolid" => |world, receiver, _| visibility_and_solidity(world, receiver, false),
+        "invisiblenotsolid" => |world, receiver, _| with_entity(world, receiver, |e| e.solid = false),
+        "visiblesolid" => |world, receiver, _| with_entity(world, receiver, |e| e.solid = true),
         "setcontents" => |world, receiver, args| {
             let contents = int(args, 0)?;
             let mut previous = 0;
@@ -1323,7 +1331,9 @@ fn register_motion(registry: &mut NativeRegistry) {
                 });
         },
         "unlink" => |world, receiver, _| {
-            if let Some(client) = runtime(world).player_client_of(receiver) {
+            if let Some(client) = runtime(world).player_client_of(receiver)
+                && !vehicles::flight::give_up_seat(world, client)
+            {
                 players::unlink_player(world, client);
             }
             with_entity(world, receiver, |e| e.linked_to = None)

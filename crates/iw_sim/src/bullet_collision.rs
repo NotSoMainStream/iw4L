@@ -171,6 +171,31 @@ pub struct ScriptModelPlayAnim {
     pub frequency: f32,
 }
 
+type LazyCollision = std::sync::OnceLock<Option<std::sync::Arc<AuthorityDObjCollision>>>;
+
+#[derive(Debug, Default)]
+struct LastPose(std::sync::Mutex<Option<PosedBones>>);
+
+#[derive(Debug)]
+struct PosedBones {
+    model_revision: u32,
+    pose_revision: u32,
+    world_from_model: glam::Mat4,
+    bones: Vec<glam::Mat4>,
+}
+
+impl Clone for LastPose {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CollModel {
+    surfaces: std::sync::Arc<clipmap_iw4::XModelColl>,
+    bind: Vec<clipmap_iw4::RigidXform>,
+}
+
 #[derive(Clone, Debug)]
 pub struct AuthorityDObjState {
     pub current_model: String,
@@ -186,8 +211,9 @@ pub struct AuthorityDObjState {
     pub materialized_model_revision: Option<u32>,
     pub materialized_pose_revision: Option<u32>,
 
-    pub current_collision: Option<AuthorityDObjCollision>,
-    pub materialize_error: Option<xmodel_runtime::MaterializeError>,
+    pub current_collision: Option<LazyCollision>,
+    coll_model: std::sync::Arc<std::sync::OnceLock<Option<CollModel>>>,
+    last_pose: LastPose,
 
     pub play_anim: Option<ScriptModelPlayAnim>,
 
@@ -213,47 +239,27 @@ fn rigid_from_mat4(m: glam::Mat4) -> clipmap_iw4::RigidXform {
     }
 }
 
-fn coll_trace_from_capability(
+fn coll_model_from_capability(
     capability: &xmodel_runtime::RetainedModelCapability,
-    request: &xmodel_runtime::DObjPoseRequest,
-    world_from_model: glam::Mat4,
-) -> Result<Option<AuthorityDObjCollTrace>, xmodel_runtime::MaterializeError> {
-    if capability.coll_lod < 0
-        || capability.coll_surfs.is_empty()
-        || !capability
+) -> Option<CollModel> {
+    let bind = capability
+        .pose(
+            &xmodel_runtime::DObjPoseRequest::bind_pose(),
+            glam::Mat4::IDENTITY,
+        )
+        .ok()?;
+    Some(CollModel {
+        surfaces: std::sync::Arc::new(xmodel_coll_from_capability(capability)),
+        bind: bind.into_iter().map(rigid_from_mat4).collect(),
+    })
+}
+
+fn is_mesh_hit_by_bullets(capability: &xmodel_runtime::RetainedModelCapability) -> bool {
+    capability.coll_lod >= 0
+        && capability
             .coll_surfs
             .iter()
             .any(|surf| surf.contents & MASK_BULLET_WORLD != 0)
-    {
-        return Ok(None);
-    }
-    let posed = capability.pose(request, glam::Mat4::IDENTITY)?;
-    let bind = capability.pose(
-        &xmodel_runtime::DObjPoseRequest::bind_pose(),
-        glam::Mat4::IDENTITY,
-    )?;
-    let n = posed.len().max(bind.len());
-    let mut bones = Vec::with_capacity(n);
-    for i in 0..n {
-        bones.push(clipmap_iw4::XModelAnimBone {
-            posed: posed
-                .get(i)
-                .copied()
-                .map(rigid_from_mat4)
-                .unwrap_or(clipmap_iw4::RigidXform::IDENTITY),
-            bind: bind
-                .get(i)
-                .copied()
-                .map(rigid_from_mat4)
-                .unwrap_or(clipmap_iw4::RigidXform::IDENTITY),
-        });
-    }
-    Ok(Some(AuthorityDObjCollTrace {
-        model: std::sync::Arc::new(xmodel_coll_from_capability(capability)),
-        world_from_model,
-        bones,
-        hide_part_bits: *request.hide_part_bits.words(),
-    }))
 }
 
 fn xmodel_coll_from_capability(
@@ -336,7 +342,8 @@ impl AuthorityDObjState {
             materialized_model_revision: None,
             materialized_pose_revision: None,
             current_collision: None,
-            materialize_error: None,
+            coll_model: Default::default(),
+            last_pose: Default::default(),
             play_anim: None,
             extensions: Default::default(),
         }
@@ -694,7 +701,10 @@ impl AuthorityDObjState {
         snapshot.state_revision = self.pose_revision;
         self.semantic_state.tree = Some(snapshot);
         self.semantic_state.pose_revision = self.pose_revision;
-        self.pose_request.tree = Some(tree.clone());
+        match &mut self.pose_request.tree {
+            Some(posed) => posed.copy_from(tree),
+            posed => *posed = Some(tree.clone()),
+        }
         self.current_collision = None;
         self.materialized_pose_revision = None;
     }
@@ -733,13 +743,13 @@ impl AuthorityDObjState {
         self.current_model = current_model.clone();
         self.semantic_state.composition =
             xmodel_runtime::DObjCompositionDescriptor::single(self.model_revision, current_model);
+        self.coll_model = Default::default();
         self.capability = capability;
         self.tag_dobj = None;
         self.attachment_capabilities.clear();
         self.current_collision = None;
         self.materialized_model_revision = None;
         self.materialized_pose_revision = None;
-        self.materialize_error = None;
     }
 
     pub fn begin_script_model_play_anim(&mut self, clip: &str, looping: bool, frequency: f32) {
@@ -757,7 +767,6 @@ impl AuthorityDObjState {
         self.pose_request.tree = None;
         self.current_collision = None;
         self.materialized_pose_revision = None;
-        self.materialize_error = None;
     }
 
     pub fn advance_script_model_play_anim(&mut self, dt_seconds: f32) -> f32 {
@@ -796,46 +805,59 @@ impl AuthorityDObjState {
         {
             return;
         }
-        self.current_collision = None;
-        let Some(capability) = &self.capability else {
-            self.materialize_error = Some(xmodel_runtime::MaterializeError::MissingCapability);
-            return;
-        };
+        self.current_collision = Some(std::sync::OnceLock::new());
+        self.materialized_model_revision = Some(self.model_revision);
+        self.materialized_pose_revision = Some(self.pose_revision);
+    }
+
+    pub fn collision(&self) -> Option<&std::sync::Arc<AuthorityDObjCollision>> {
+        self.current_collision
+            .as_ref()?
+            .get_or_init(|| self.build_collision().map(std::sync::Arc::new))
+            .as_ref()
+    }
+
+    fn build_collision(&self) -> Option<AuthorityDObjCollision> {
+        let capability = self.capability.as_ref()?;
         let uncollidable = capability.contents == Some(0) && capability.coll_surfs.is_empty();
         if uncollidable || !contents_match_mask(capability.contents, MASK_BULLET_WORLD) {
-            self.current_collision = None;
-            self.materialized_model_revision = Some(self.model_revision);
-            self.materialized_pose_revision = Some(self.pose_revision);
-            self.materialize_error = None;
-            return;
+            return None;
         }
-        match capability.geom_collision(
-            &self.pose_request,
-            self.world_from_model,
-            MASK_BULLET_WORLD,
-        ) {
-            Ok(bones) => {
-                let coll = coll_trace_from_capability(
-                    capability,
-                    &self.pose_request,
-                    self.world_from_model,
-                );
-                match coll {
-                    Ok(coll) => {
-                        self.current_collision = Some(AuthorityDObjCollision { bones, coll });
-                        self.materialized_model_revision = Some(self.model_revision);
-                        self.materialized_pose_revision = Some(self.pose_revision);
-                        self.materialize_error = None;
-                    }
-                    Err(error) => {
-                        self.materialize_error = Some(error);
-                    }
-                }
-            }
-            Err(error) => {
-                self.materialize_error = Some(error);
-            }
-        }
+        let bones = capability
+            .geom_collision(&self.pose_request, self.world_from_model, MASK_BULLET_WORLD)
+            .ok()?;
+        let coll = if is_mesh_hit_by_bullets(capability) {
+            Some(self.build_coll_trace(capability)?)
+        } else {
+            None
+        };
+        Some(AuthorityDObjCollision { bones, coll })
+    }
+
+    fn build_coll_trace(
+        &self,
+        capability: &xmodel_runtime::RetainedModelCapability,
+    ) -> Option<AuthorityDObjCollTrace> {
+        let model = self
+            .coll_model
+            .get_or_init(|| coll_model_from_capability(capability))
+            .as_ref()?;
+        let posed = capability
+            .pose(&self.pose_request, glam::Mat4::IDENTITY)
+            .ok()?;
+        let identity = clipmap_iw4::RigidXform::IDENTITY;
+        let bones = (0..posed.len().max(model.bind.len()))
+            .map(|i| clipmap_iw4::XModelAnimBone {
+                posed: posed.get(i).copied().map_or(identity, rigid_from_mat4),
+                bind: model.bind.get(i).copied().unwrap_or(identity),
+            })
+            .collect();
+        Some(AuthorityDObjCollTrace {
+            model: std::sync::Arc::clone(&model.surfaces),
+            world_from_model: self.world_from_model,
+            bones,
+            hide_part_bits: *self.pose_request.hide_part_bits.words(),
+        })
     }
 
     pub(crate) fn set_root_override(&mut self, pose: Option<xmodel_runtime::RootBonePose>) {
@@ -864,7 +886,26 @@ impl AuthorityDObjState {
 
     pub fn tag_world_matrix(&self, tag: &str) -> Option<glam::Mat4> {
         let bone = self.tag_bone(tag)?;
-        let posed = if self.semantic_state.composition.models.len() > 1 {
+        let mut last = self.last_pose.0.lock().expect("pose lock");
+        let held = last.take().filter(|posed| {
+            posed.model_revision == self.model_revision
+                && posed.pose_revision == self.pose_revision
+                && posed.world_from_model == self.world_from_model
+        });
+        let posed = match held {
+            Some(posed) => posed,
+            None => PosedBones {
+                model_revision: self.model_revision,
+                pose_revision: self.pose_revision,
+                world_from_model: self.world_from_model,
+                bones: self.posed_bones()?,
+            },
+        };
+        last.insert(posed).bones.get(bone).copied()
+    }
+
+    fn posed_bones(&self) -> Option<Vec<glam::Mat4>> {
+        if self.semantic_state.composition.models.len() > 1 {
             xmodel_runtime::pose_dobj(
                 self.tag_dobj.as_ref()?,
                 &self.pose_request,
@@ -875,8 +916,7 @@ impl AuthorityDObjState {
                 .as_ref()?
                 .pose(&self.pose_request, self.world_from_model)
         }
-        .ok()?;
-        posed.get(bone).copied()
+        .ok()
     }
 
     pub fn tag_world_pose(&self, tag: &str) -> Option<([f32; 3], [f32; 3])> {
@@ -920,7 +960,7 @@ pub struct EntityCollisionTraceGeom {
     pub(crate) body: Option<crate::entity_body::EntityBodyPose>,
     pub owner: AuthorityModelOwner,
     pub epoch: EntityCollisionEpoch,
-    pub collision: Option<AuthorityDObjCollision>,
+    pub collision: Option<std::sync::Arc<AuthorityDObjCollision>>,
 
     pub dobj_contents: Option<u32>,
 
@@ -1006,7 +1046,7 @@ impl EntityCollisionCapabilities {
             collision: self
                 .dobj
                 .as_ref()
-                .and_then(|state| state.current_collision.clone()),
+                .and_then(|state| state.collision().cloned()),
             dobj_contents: self.body.map(|body| body.bounds.contents).or_else(|| {
                 self.dobj.as_ref().and_then(|state| {
                     state
@@ -1718,7 +1758,7 @@ fn bullet_trace_filtered(
             continue;
         }
         if let Some((mins, maxs)) =
-            entity_abs_aabb(&geom.linked_brushes, geom.collision.as_ref(), cmodels)
+            entity_abs_aabb(&geom.linked_brushes, geom.collision.as_deref(), cmodels)
         {
             if matches!(
                 ray_aabb_box(model_query.start, model_query.end, mins, maxs),

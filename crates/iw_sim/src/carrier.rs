@@ -53,6 +53,9 @@ impl DerefMut for SimWorld {
 }
 
 impl SimWorld {
+    pub fn runtime_profile(&self) -> asset_core::RuntimeProfile {
+        self.round_script.profile
+    }
     pub fn campaign_reload_request(&self) -> Option<crate::CampaignReloadRequest> {
         self.campaign_reload.as_ref()?.request
     }
@@ -159,6 +162,13 @@ impl SimWorld {
 
     pub fn visit_projectiles(&self, visit: impl FnMut(&crate::ProjectileState)) {
         crate::frame::visit_projectiles(self, visit);
+    }
+
+    pub fn is_piloting(&self, client: crate::ClientId) -> bool {
+        self.round_script
+            .players
+            .get(&client.0)
+            .is_some_and(|slot| slot.piloting.is_some())
     }
 
     pub fn script_mover_count(&self) -> usize {
@@ -287,6 +297,7 @@ impl SimWorld {
             crate::script::host::audio::eq_disabled_entities(self),
         );
         crate::script::host::model_state::publish(self, &mut snapshot);
+        crate::script::host::targets::show_markers(self, &mut snapshot.meta.clients);
         snapshot.meta.campaign_dvars =
             crate::script::host::natives::iw4::campaign_shared_dvars(self);
         snapshot

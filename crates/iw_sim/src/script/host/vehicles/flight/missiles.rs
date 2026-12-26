@@ -1,4 +1,5 @@
 use super::*;
+use crate::weapon_panel::{MISSILES, ROCKETS};
 
 const AIM_RANGE: f32 = 1000.0;
 const RETICLE: (&str, i32) = (crate::REMOTE_SIGHT, 180);
@@ -12,7 +13,11 @@ struct Kind {
     tags: [&'static str; 2],
     interval_ms: i32,
     guided: bool,
+    rounds: u8,
+    reload_ms: i32,
 }
+
+const RELOAD_PAUSE_MS: i32 = 1200;
 
 const LITTLE_BIRD: [Kind; 1] = [Kind {
     weapons: &["littlebird_ffar"],
@@ -20,6 +25,8 @@ const LITTLE_BIRD: [Kind; 1] = [Kind {
     tags: ["tag_missile_left", "tag_missile_right"],
     interval_ms: 250,
     guided: false,
+    rounds: ROCKETS,
+    reload_ms: 500,
 }];
 
 const GUNSHIP: [Kind; 2] = [
@@ -29,6 +36,8 @@ const GUNSHIP: [Kind; 2] = [
         tags: ["tag_flash_3", "tag_flash_22"],
         interval_ms: 200,
         guided: false,
+        rounds: ROCKETS,
+        reload_ms: 500,
     },
     Kind {
         weapons: &["apache_hellfire", "harrier_ffar_mp"],
@@ -36,6 +45,8 @@ const GUNSHIP: [Kind; 2] = [
         tags: ["tag_flash_2", "tag_flash_11"],
         interval_ms: 1000,
         guided: true,
+        rounds: MISSILES,
+        reload_ms: 1000,
     },
 ];
 
@@ -43,13 +54,31 @@ const GUNSHIP: [Kind; 2] = [
 pub(crate) struct Rack {
     weapon: u32,
     kind: &'static Kind,
+    left: u8,
+    reload_at_ms: Option<i32>,
+}
+
+impl Rack {
+    fn spend(&mut self, now: i32) {
+        self.left -= 1;
+        if self.left == 0 {
+            self.reload_at_ms.get_or_insert(now + RELOAD_PAUSE_MS);
+        }
+    }
+
+    fn reload(&mut self, now: i32) {
+        if self.reload_at_ms.is_none_or(|at| now < at) {
+            return;
+        }
+        self.left += 1;
+        self.reload_at_ms = (self.left < self.kind.rounds).then_some(now + self.kind.reload_ms);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Racks {
     racks: [Option<Rack>; 2],
     selected: usize,
-    fired: usize,
     next_shot_ms: i32,
 }
 
@@ -65,6 +94,14 @@ impl Racks {
     fn current(&self) -> Option<Rack> {
         self.racks[self.selected]
     }
+
+    pub(super) fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub(super) fn left(&self) -> [Option<u8>; 2] {
+        self.racks.map(|rack| rack.map(|rack| rack.left))
+    }
 }
 
 pub(super) fn load(world: &mut World, id: u64, gunship: bool) -> Racks {
@@ -76,7 +113,12 @@ pub(super) fn load(world: &mut World, id: u64, gunship: bool) -> Racks {
             .find_map(|name| crate::script_player::weapon_named(world, name).ok())?;
         world.missile_launch_facts(weapon)?;
         presence::tag_world(world, id, kind.tags[0])?;
-        Some(Rack { weapon, kind })
+        Some(Rack {
+            weapon,
+            kind,
+            left: kind.rounds,
+            reload_at_ms: None,
+        })
     });
     Racks {
         racks: [racks.next(), racks.next()],
@@ -148,25 +190,34 @@ pub(super) fn operate(
     target: Option<Vec3>,
     trigger: bool,
 ) -> Result<(), String> {
+    let now = players::now_ms(world) as i32;
+    if let Some(frame) = airframe_mut(world, id) {
+        for rack in frame.racks.racks.iter_mut().flatten() {
+            rack.reload(now);
+        }
+    }
     let (Some(frame), Some(pilot)) = (airframe(world, id), pilot) else {
         return Ok(());
     };
     if let Some(target) = target {
         guide(world, pilot, target);
     }
-    let now = players::now_ms(world) as i32;
-    let Some(Rack { weapon, kind }) = frame
+    let Some(Rack {
+        weapon, kind, left, ..
+    }) = frame
         .racks
         .current()
-        .filter(|_| trigger && now >= frame.racks.next_shot_ms)
+        .filter(|rack| trigger && rack.left > 0 && now >= frame.racks.next_shot_ms)
     else {
         return Ok(());
     };
     if let Some(frame) = airframe_mut(world, id) {
-        frame.racks.fired += 1;
         frame.racks.next_shot_ms = now + kind.interval_ms;
+        if let Some(rack) = &mut frame.racks.racks[frame.racks.selected] {
+            rack.spend(now);
+        }
     }
-    let tag = kind.tags[frame.racks.fired % kind.tags.len()];
+    let tag = kind.tags[usize::from(left) % kind.tags.len()];
     let (from, _) = presence::tag_world(world, id, tag).ok_or("helicopter has no missile racks")?;
     let aim = bore(from, target, pose(world, id).1);
     let end = Vec3::from_array(from) + aim * AIM_RANGE;

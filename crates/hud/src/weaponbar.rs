@@ -640,6 +640,12 @@ pub(crate) fn update_weaponbar(
     let Some(ps) = presentation.player() else {
         return;
     };
+    if presentation
+        .snapshot()
+        .is_some_and(|snapshot| crate::weapon_panel::open(&snapshot.meta, presentation.client_id()))
+    {
+        return;
+    }
     let local_vars = hud
         .ui_local_vars
         .as_ref()

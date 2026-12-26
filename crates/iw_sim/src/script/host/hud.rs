@@ -172,6 +172,17 @@ pub(crate) fn centered_shader(
     Ok(id)
 }
 
+pub(crate) fn draw_value(world: &mut World, id: u64, value: f32, [width, height]: [i32; 2]) {
+    let Some(&slot) = world.round_script.hud_slots.get(&id) else {
+        return;
+    };
+    edit(world, slot, |s| {
+        s.elem.value = value;
+        s.elem.width = width;
+        s.elem.height = height;
+    });
+}
+
 pub(crate) fn destroy(world: &mut World, id: u64) {
     let slot = world.round_script.hud_slots.remove(&id);
     if let Some(slot) = slot {

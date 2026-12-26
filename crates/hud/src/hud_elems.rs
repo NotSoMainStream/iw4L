@@ -80,6 +80,14 @@ pub(crate) fn resolve_directive(
     if let Some(label) = input.binding_keys.get(command) {
         return Some(label.clone());
     }
+    let same = match command {
+        "+speed_throw" => "+toggleads_throw",
+        "+toggleads_throw" => "+speed_throw",
+        _ => command,
+    };
+    if let Some(label) = input.binding_keys.get(same) {
+        return Some(label.clone());
+    }
     if matches!(command, "+activate" | "+usereload")
         && let Some(letter) = input.use_key.as_deref()
     {
@@ -289,6 +297,16 @@ impl HudElemDisplay<'_> {
                     );
                     continue;
                 };
+                if material == sim::weapon_panel::MATERIAL {
+                    let _ = self
+                        .hud_images
+                        .load(crate::images::HUD_CHROME_NAMESPACE, "white");
+                    let placed =
+                        hud_elem_placement(surface.placement(), elem, cg_time, 0.0, font_height);
+                    let color = face_color(color);
+                    crate::weapon_panel::draw(cmds, &placed, elem.value, color, provenance);
+                    continue;
+                }
                 let (material_namespace, material) = match asset_core::AssetKey::parse(material) {
                     Ok(key) if key.kind == asset_core::AssetKind::Material => {
                         (key.namespace, key.name)

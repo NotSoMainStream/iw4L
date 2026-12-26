@@ -10,6 +10,7 @@ use playerstate_iw4::buttons;
 pub mod feel;
 pub(crate) mod gunner;
 pub(crate) mod missiles;
+mod panel;
 
 const CRUISE_SPEED: f32 = 110.0 * MPH;
 const BOOST_SPEED: f32 = 200.0 * MPH;
@@ -157,6 +158,7 @@ pub(crate) struct Pilot {
     usability_disabled: bool,
     viewmodel_hidden: bool,
     sights: [Option<u64>; 2],
+    panel: Option<panel::Panel>,
     scope: Option<gunner::Scope>,
     lased: Vec<Value>,
 }
@@ -809,6 +811,7 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
         usability_disabled: false,
         viewmodel_hidden: false,
         sights: frame.map_or([None; 2], |frame| missiles::sights(world, client, &frame)),
+        panel: frame.and_then(|frame| panel::open(world, client, &frame)),
         scope: None,
         lased: Vec::new(),
     };
@@ -975,8 +978,9 @@ fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
         return;
     };
     let id = crate::ClientId(client);
-    for sight in pilot.sights.into_iter().flatten() {
-        hud::destroy(world, sight);
+    let panel = pilot.panel.into_iter().flat_map(panel::Panel::elements);
+    for element in pilot.sights.into_iter().flatten().chain(panel) {
+        hud::destroy(world, element);
     }
     if let Some(scope) = pilot.scope.take() {
         gunner::leave(world, client, scope);
@@ -1457,7 +1461,11 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
         let sound = if trigger { GUN_SPIN_UP } else { GUN_SPIN_DOWN };
         audio::waits::play(world, &Value::Object(id), &[Value::string(sound)], false)?;
     }
-    missiles::operate(world, id, pilot, target, held & FIRE_ROCKETS != 0)
+    missiles::operate(world, id, pilot, target, held & FIRE_ROCKETS != 0)?;
+    if let (Some(client), Some(frame)) = (client, airframe(world, id)) {
+        panel::update(world, client, &frame, trigger);
+    }
+    Ok(())
 }
 
 fn bore(from: [f32; 3], target: Option<Vec3>, nose: [f32; 3]) -> Vec3 {

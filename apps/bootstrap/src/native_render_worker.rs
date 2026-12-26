@@ -195,6 +195,7 @@ impl NativeFrameLoop {
         }
         let clocks = self.clocks.as_mut().expect("native clock owner");
         frame::clock_bridge::update_frame_clocks(&mut main.frame, clocks);
+        sim::script::host::probe::frame(main.frame.time_real.delta());
         main.render.deliver_captures();
         self.spans.begin_frame();
         main.advance_all_journals();

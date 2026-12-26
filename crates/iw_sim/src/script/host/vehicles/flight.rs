@@ -137,7 +137,7 @@ impl Airframe {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pilot {
-    vehicle: u64,
+    pub(crate) vehicle: u64,
     boarded_from: Option<Vec3>,
     seat: Option<PlayerLink>,
     ground: GroundReference,

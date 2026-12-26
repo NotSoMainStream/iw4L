@@ -10,6 +10,7 @@ pub mod mrs;
 pub mod org;
 pub mod perf_compare;
 pub mod perfetto_query;
+pub mod probe;
 pub mod publish;
 pub mod publish_check;
 pub mod release;

@@ -26,6 +26,7 @@ pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
                 .usage("move <x> <y> <z> [yaw] [pitch] — write player origin (needs cheats)"),
         );
     }
+    registry.register(crate::CommandSpec::new("probe").usage(sim::script::host::probe::USAGE));
     registry.register(crate::CommandSpec::new("noclip").usage(
         "noclip — toggle flight through walls; jump up, crouch down, sprint faster (needs cheats)",
     ));
@@ -233,6 +234,14 @@ pub(crate) fn route_debug_move_commands(
                     continue;
                 }
                 console.echo_line("littlebird: queued toggle");
+            }
+            "probe" => {
+                if require_cheats(net, console, "probe") {
+                    console.echo_line(match sim::script::host::probe::order(&cmd.args) {
+                        Ok(order) => format!("probe: {order}"),
+                        Err(error) => format!("probe: {error}"),
+                    });
+                }
             }
             "end_grace_period" => {
                 if !queue_cheat_action(

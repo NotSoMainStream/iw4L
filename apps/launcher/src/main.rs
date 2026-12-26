@@ -42,6 +42,7 @@ fn main() {
     });
     let artifacts = ensure_artifacts_dir().unwrap_or_else(|e| diag::exit_launch_error(&e));
     announce_log(diag::init_log(&artifacts));
+    diag::log_panics();
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "cook-products")

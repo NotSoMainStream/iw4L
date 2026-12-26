@@ -1378,6 +1378,7 @@ fn notify(
     arguments: &[Value],
     now: i64,
 ) -> Result<(), String> {
+    super::host::probe::notified(world, receiver, name, arguments, now);
     if *receiver == Value::Object(0) {
         world.round_script.vm.signals.push(name.clone());
     }
@@ -1768,6 +1769,7 @@ fn report(world: &mut World, fault: &Fault) {
         perf::instant!("gsc_runtime_error", "iw4l.sim",
             "site" => site.as_str(), "function" => fault.location.function.as_str(),
             "fault" => fault.message.as_str());
+        super::host::probe::error(&site, &fault.location.function, &fault.message);
         diag::warn!(Sim, "gsc: script runtime error: {fault}");
         diag::script_boundary(
             "runtime_error",

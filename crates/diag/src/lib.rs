@@ -218,6 +218,26 @@ pub fn init_log(artifacts_root: &Path) -> PathBuf {
     path
 }
 
+pub fn log_path() -> Option<PathBuf> {
+    let state = SINK.get()?.lock().ok()?;
+    Some(state.file_path.clone())
+}
+
+pub fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        if let Some(sink) = SINK.get()
+            && let Ok(mut state) = sink.try_lock()
+            && let Some(file) = state.file.as_mut()
+        {
+            let trace = std::backtrace::Backtrace::force_capture();
+            let _ = writeln!(file, "launch  error  {panic}\n{trace}");
+            let _ = file.flush();
+        }
+        default(panic);
+    }));
+}
+
 pub fn latest_log_path() -> Option<PathBuf> {
     SINK.get()
         .and_then(|s| s.lock().ok())

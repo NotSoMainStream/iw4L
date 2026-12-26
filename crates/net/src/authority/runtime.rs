@@ -379,7 +379,7 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
     }
 
     let runs_client = frame.role.runs_client();
-    let local_id = (runs_client && !frame.headless).then_some(net.local_present_client.0);
+    let local_id = runs_client.then_some(net.local_present_client.0);
     let mut listen_snapshot = tick.snapshot.clone();
     let mut seat_applied = 0i32;
     let mut seat_lookup_tick = None;

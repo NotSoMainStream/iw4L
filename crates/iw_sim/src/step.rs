@@ -66,6 +66,7 @@ pub(crate) fn run_frame(
         finalize_system(ecs, tick, &input);
         ecs.step_request.as_mut().expect("step_request").input = input;
         crate::script::host::look_at::update(ecs);
+        crate::script::host::probe::update(ecs);
         crate::script::host::natives::iw4::deliver_local_presentation_dvars(ecs);
         crate::campaign_reload::check_death(ecs, tick);
         crate::script::host::players::campaign_damage::feedback(ecs);

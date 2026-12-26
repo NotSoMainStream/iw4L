@@ -20,6 +20,7 @@ pub mod objectives;
 pub mod physics;
 pub mod players;
 pub mod presence;
+pub mod probe;
 pub mod registry;
 pub mod restart;
 mod sentry_placement;

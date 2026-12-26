@@ -58,7 +58,7 @@ pub(super) const WAIT_TIMEOUT_SECS: f32 = 120.0;
 #[derive(Debug)]
 pub enum WaitKind {
     Seconds(f32),
-    Ticks(u32),
+    Ticks(u32, u32),
     World,
     Progression,
     Spawn,
@@ -69,6 +69,7 @@ pub enum WaitKind {
     Move(WaitMovePose),
     Playing,
     MatchEnd,
+    Notify(String, u32, u32),
     Alive(sim::ClientId, sim::LifeSequence),
     SessionWorld,
     SessionTorn,
@@ -78,7 +79,7 @@ impl WaitKind {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Seconds(_) => "wait",
-            Self::Ticks(_) => "wait ticks",
+            Self::Ticks(..) => "wait ticks",
             Self::World | Self::SessionWorld => "wait world",
             Self::Progression => "wait progression",
             Self::Spawn => "wait spawn",
@@ -89,6 +90,7 @@ impl WaitKind {
             Self::Move(_) => "wait move",
             Self::Playing => "wait playing",
             Self::MatchEnd => "wait match_end",
+            Self::Notify(..) => "wait notify",
             Self::Alive(..) => "force_spawn",
         }
     }
@@ -102,11 +104,20 @@ pub(crate) fn parse_wait_args(args: &[String]) -> WaitKind {
         Some(s) if s.eq_ignore_ascii_case("spawn") => WaitKind::Spawn,
         Some(s) if s.eq_ignore_ascii_case("torn") => WaitKind::Torn,
         Some(s) if s.eq_ignore_ascii_case("ambient") => WaitKind::Ambient,
+        Some(s) if s.eq_ignore_ascii_case("notify") => {
+            let name = args.get(1).cloned().unwrap_or(String::new());
+            let ticks = args
+                .get(2)
+                .and_then(|ticks| ticks.trim_end_matches(['t', 'T']).parse().ok())
+                .unwrap_or(1200);
+            WaitKind::Notify(name, ticks, ticks)
+        }
         Some(s) if s.eq_ignore_ascii_case("weapon") => {
             WaitKind::Weapon(args.get(1).and_then(|id| id.parse().ok()).unwrap_or(0))
         }
         Some(s) if s.ends_with(['t', 'T']) && s[..s.len() - 1].parse::<u32>().is_ok() => {
-            WaitKind::Ticks(s[..s.len() - 1].parse().unwrap_or(0))
+            let ticks = s[..s.len() - 1].parse().unwrap_or(0);
+            WaitKind::Ticks(ticks, ticks)
         }
         other => {
             let secs = other

@@ -1289,11 +1289,14 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
             None => tilt(velocity, angles[1]),
         };
         let nose_down = stick.map_or(0.0, |stick| stick.nose_down);
-        let braking = feel.is_some() && nose_down <= 0.0;
-        if nose_down > lean[0] && !braking {
+        if nose_down > 0.0 {
             let below = at - Vec3::Z * AIM_TILT_CLEARANCE;
             let room = sweep_hull(world, at, below, half, exclude).fraction;
-            lean[0] = lean[0].max(nose_down * room);
+            let aimed = nose_down * room;
+            lean[0] = match feel {
+                Some(_) => (lean[0] + aimed).min(lean[0].max(MAX_AIM_TILT)),
+                None => lean[0].max(aimed),
+            };
         }
         lean
     };

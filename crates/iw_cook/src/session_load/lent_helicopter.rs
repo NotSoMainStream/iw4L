@@ -6,7 +6,7 @@ struct Loan {
     name: &'static str,
     lender: &'static str,
     localized: Option<&'static str>,
-    vehicle: &'static str,
+    vehicle: Option<&'static str>,
     models: &'static [&'static str],
     weapons: &'static [&'static str],
     missiles: &'static [Missile],
@@ -22,35 +22,44 @@ struct Missile {
 
 type Localized = (asset_audio::SoundCatalog, asset_game::LocalizeCatalog);
 
+const LITTLE_BIRD_ARMAMENT: Loan = Loan {
+    name: "Little Bird",
+    lender: "boneyard",
+    localized: None,
+    vehicle: None,
+    models: &[
+        "vehicle_little_bird_minigun_left",
+        "vehicle_little_bird_minigun_right",
+    ],
+    weapons: &[
+        "minigun_littlebird_spinnup",
+        "minigun_littlebird",
+        "littlebird_ffar",
+    ],
+    missiles: &[],
+    sounds: &[
+        "littlebird_gatling_spinup",
+        "littlebird_gatling_cooldown",
+        "littlebird_gatling_fire",
+    ],
+    strings: &[],
+};
+
 const LOANS: [Loan; 2] = [
     Loan {
-        name: "Little Bird",
-        lender: "boneyard",
-        localized: None,
-        vehicle: "littlebird",
+        vehicle: Some("littlebird"),
         models: &[
             "vehicle_little_bird_armed",
             "vehicle_little_bird_minigun_left",
             "vehicle_little_bird_minigun_right",
         ],
-        weapons: &[
-            "minigun_littlebird_spinnup",
-            "minigun_littlebird",
-            "littlebird_ffar",
-        ],
-        missiles: &[],
-        sounds: &[
-            "littlebird_gatling_spinup",
-            "littlebird_gatling_cooldown",
-            "littlebird_gatling_fire",
-        ],
-        strings: &[],
+        ..LITTLE_BIRD_ARMAMENT
     },
     Loan {
         name: "Chopper Gunner Apache",
         lender: "common_mp",
         localized: Some("localized_common_mp"),
-        vehicle: "cobra_minigun_mp",
+        vehicle: Some("cobra_minigun_mp"),
         models: &["vehicle_apache_mp"],
         weapons: &["cobra_player_minigun", "cobra_ffar", "apache_hellfire"],
         missiles: &[Missile {
@@ -74,16 +83,20 @@ pub(super) fn start(
     profile: asset_core::RuntimeProfile,
     zone: &str,
 ) -> Vec<async_task::Task<Option<VehicleAssets>>> {
-    if profile != asset_core::RuntimeProfile::Campaign
-        || asset_transport::iwpack::selected_pack_active()
-        || asset_transport::iwpack::recording()
-    {
+    if asset_transport::iwpack::selected_pack_active() || asset_transport::iwpack::recording() {
         return Vec::new();
     }
     let Some(load) = lane(family).and_then(|lane| lane.vehicle_loader()) else {
         return Vec::new();
     };
-    LOANS
+    let loans: &[Loan] = match profile {
+        asset_core::RuntimeProfile::Campaign => &LOANS,
+        asset_core::RuntimeProfile::Multiplayer if family == asset_core::FamilyId::IW4 => {
+            &[LITTLE_BIRD_ARMAMENT]
+        }
+        _ => return Vec::new(),
+    };
+    loans
         .iter()
         .filter(|loan| !zone.eq_ignore_ascii_case(loan.lender))
         .map(|loan| {
@@ -201,7 +214,10 @@ fn trim(
                 .iter()
                 .any(|kept| name.eq_ignore_ascii_case(kept))
         },
-        |name| name.eq_ignore_ascii_case(loan.vehicle),
+        |name| {
+            loan.vehicle
+                .is_some_and(|vehicle| name.eq_ignore_ascii_case(vehicle))
+        },
     );
     let weapons = &*weapons;
     let ids = || 1..=weapons.len() as u32;

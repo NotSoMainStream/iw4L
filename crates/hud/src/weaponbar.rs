@@ -640,12 +640,6 @@ pub(crate) fn update_weaponbar(
     let Some(ps) = presentation.player() else {
         return;
     };
-    if presentation
-        .snapshot()
-        .is_some_and(|snapshot| crate::weapon_panel::open(&snapshot.meta, presentation.client_id()))
-    {
-        return;
-    }
     let local_vars = hud
         .ui_local_vars
         .as_ref()
@@ -666,6 +660,7 @@ pub(crate) fn update_weaponbar(
     let snapshot = presentation.snapshot();
     let client = presentation.client_id();
     let meta = snapshot.and_then(|s| s.meta.for_client(client));
+    let piloting = snapshot.is_some_and(|s| crate::weapon_panel::open(&s.meta, client));
     let ammo = weapons.as_ref().and_then(|w| weaponbar_ammo(ps, w, meta));
     let name = localized_weapon_name(
         selected_weapon_index(ps, net.weapon_select.index),
@@ -758,16 +753,18 @@ pub(crate) fn update_weaponbar(
     let mut list = crate::draw2d::Draw2dList::default();
 
     if let Some(menu) = catalog.get(WEAPONBAR_HD_MENU) {
-        let f = paint_weaponbar_menu(
-            menu,
-            &mut host,
-            &owner_state,
-            &hud.surface,
-            chrome_assets,
-            &mut hud.expr_cache,
-            "weaponbar_hd",
-        );
-        list.cmds.extend(f.list.cmds);
+        if !piloting {
+            let f = paint_weaponbar_menu(
+                menu,
+                &mut host,
+                &owner_state,
+                &hud.surface,
+                chrome_assets,
+                &mut hud.expr_cache,
+                "weaponbar_hd",
+            );
+            list.cmds.extend(f.list.cmds);
+        }
     } else {
         diag::warn_once!(
             Ui,
@@ -783,7 +780,7 @@ pub(crate) fn update_weaponbar(
         REMOTE_CHOPPER_MENU,
         "ac130_hud_hd",
     ] {
-        if menu_name == "dpad_hd" && host.ctx.in_killcam {
+        if menu_name == "dpad_hd" && (host.ctx.in_killcam || piloting) {
             continue;
         }
         if let Some(menu) = catalog.get(menu_name) {
@@ -800,9 +797,10 @@ pub(crate) fn update_weaponbar(
         }
     }
 
-    let perks_live =
-        host.ctx.ms.wrapping_sub(local_vars.int("ui_show_perks")) < 5000 || host.ctx.in_killcam;
-    if let Some(menu) = catalog.get(PERKS_INFO_HD_MENU) {
+    let perks_live = !piloting
+        && (host.ctx.ms.wrapping_sub(local_vars.int("ui_show_perks")) < 5000
+            || host.ctx.in_killcam);
+    if let Some(menu) = catalog.get(PERKS_INFO_HD_MENU).filter(|_| !piloting) {
         if catalog.string_table("mp/perkTable.csv").is_none() && perks_live {
             diag::warn_once!(
                 Ui,

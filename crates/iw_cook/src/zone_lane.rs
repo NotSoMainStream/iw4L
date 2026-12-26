@@ -228,6 +228,7 @@ pub struct VehicleAssets {
     pub weapons: MapWeaponAssets,
     pub fx: asset_game::FxCatalog,
     pub fx_models: asset_game::FxModelCatalog,
+    pub impact_fx: Option<asset_game::OwnedFxImpactTable>,
     pub sound: asset_audio::SoundCatalog,
     pub strings: asset_game::LocalizeCatalog,
 }

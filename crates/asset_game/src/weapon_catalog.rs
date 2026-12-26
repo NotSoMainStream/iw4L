@@ -719,6 +719,36 @@ impl WeaponBuild {
         true
     }
 
+    pub fn set_impacts(&mut self, weapon: &str, mut table: crate::OwnedFxImpactTable) -> bool {
+        let Some(row) = self
+            .registry
+            .rows
+            .iter_mut()
+            .skip(1)
+            .find(|row| row.name.eq_ignore_ascii_case(weapon))
+        else {
+            return false;
+        };
+        table.keep_impact(row.facts.impact_type);
+        row.combat_fx.impacts = Some(Box::new(table));
+        true
+    }
+
+    pub fn adopt_impacts(&mut self, lent: &Self) {
+        for lent in &lent.registry.rows {
+            if let Some(impacts) = &lent.combat_fx.impacts
+                && let Some(row) = self
+                    .registry
+                    .rows
+                    .iter_mut()
+                    .skip(1)
+                    .find(|row| row.name.eq_ignore_ascii_case(&lent.name))
+            {
+                row.combat_fx.impacts = Some(impacts.clone());
+            }
+        }
+    }
+
     pub fn retain_assets(&mut self, weapon: impl Fn(&str) -> bool, vehicle: impl Fn(&str) -> bool) {
         let rows = std::mem::take(&mut self.registry.rows);
         let slots = std::mem::take(&mut self.combat_slots);

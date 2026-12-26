@@ -346,7 +346,10 @@ impl<'w> PelletFxPresentation<'w> {
             let previous_products = impact.host.0.spawn_products;
             impact.host.0.spawn_products = products;
             impact.host.0.spawn_mark_entity = target;
-            let outcome = impact.play(products, impact_type, record, scene);
+            let own_impacts = weapons
+                .and_then(|weapons| weapons.registry().combat_fx_of(weapon))
+                .and_then(|fx| fx.impacts.as_deref());
+            let outcome = impact.play(products, impact_type, own_impacts, record, scene);
             impact.host.0.spawn_mark_entity = previous_mark_entity;
             impact.host.0.spawn_products = previous_products;
             outcome
@@ -363,6 +366,7 @@ impl ImpactFxPresentation<'_> {
         &mut self,
         products: fx::FxSpawnProducts,
         impact_type: i32,
+        own_impacts: Option<&asset_game::OwnedFxImpactTable>,
         record: &sim::PelletFxRecord,
         scene: Option<&dyn FxScene>,
     ) -> FireFxOutcome {
@@ -380,7 +384,7 @@ impl ImpactFxPresentation<'_> {
         host.0.spawn_products = products;
         let outcome = (|| {
             let exit = surface_flags & FX_IMPACT_EXIT_SURFACE_FLAG != 0;
-            let table = impact_fx.and_then(|fx| fx.map.as_ref());
+            let table = own_impacts.or_else(|| impact_fx.and_then(|fx| fx.map.as_ref()));
             let Some(row) = table.map_or_else(
                 || impact_table_row(impact_type, exit),
                 |table| table.impact_row(impact_type, exit),

@@ -539,6 +539,7 @@ pub async fn load_prepared_match_with_atlas(
             .vehicle_motion()
             .map(|(name, _)| name.to_ascii_lowercase())
             .collect();
+        weapons.adopt_impacts(&lent.weapons.weapons);
         lent.weapons.weapons.retain_assets(
             |weapon| !matches!(weapons.resolve_index(weapon), Ok(Some(_))),
             |vehicle| !known.contains(&vehicle.to_ascii_lowercase()),

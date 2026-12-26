@@ -10,6 +10,7 @@ struct Loan {
     models: &'static [&'static str],
     weapons: &'static [&'static str],
     missiles: &'static [Missile],
+    own_impacts: &'static [&'static str],
     sounds: &'static [&'static str],
     strings: &'static [(&'static str, &'static str)],
 }
@@ -37,6 +38,7 @@ const LITTLE_BIRD_ARMAMENT: Loan = Loan {
         "littlebird_ffar",
     ],
     missiles: &[],
+    own_impacts: &[],
     sounds: &[
         "littlebird_gatling_spinup",
         "littlebird_gatling_cooldown",
@@ -53,6 +55,7 @@ const BLACK_HAWK: Loan = Loan {
     models: &["vehicle_blackhawk_minigun_hero"],
     weapons: &["weapon_blackhawk_minigun"],
     missiles: &[],
+    own_impacts: &["weapon_blackhawk_minigun"],
     sounds: &[
         "minigun_heli_gatling_fire",
         "minigun_heli_gatling_spin",
@@ -85,6 +88,7 @@ const LOANS: [Loan; 3] = [
             sounds_from: "remotemissile_projectile",
             name: "apache_hellfire",
         }],
+        own_impacts: &[],
         sounds: &[],
         strings: &[
             ("localized_common_mp", "AC130_HUD_WEAPON_25MM"),
@@ -226,6 +230,12 @@ fn trim(
             return Err(format!("{} is missing", missile.weapon));
         }
     }
+    for weapon in loan.own_impacts {
+        let table = assets.impact_fx.clone().ok_or("impact table is missing")?;
+        if !weapons.set_impacts(weapon, table) {
+            return Err(format!("{weapon} is missing"));
+        }
+    }
     weapons.retain_assets(
         |name| {
             loan.weapons
@@ -263,7 +273,12 @@ fn trim(
         .into_iter()
         .flatten()
     });
-    assets.fx.retain_reachable(effects.chain(trails));
+    let impacts = combat_fx()
+        .filter_map(|fx| fx.impacts.as_deref())
+        .flat_map(asset_game::OwnedFxImpactTable::effects);
+    assets
+        .fx
+        .retain_reachable(effects.chain(trails).chain(impacts));
     assets.fx_models.keep_referenced(&assets.fx.model_hints());
     assets.weapons.tracers.retain_named(
         &combat_fx()

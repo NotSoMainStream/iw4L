@@ -1381,7 +1381,8 @@ fn publish_loop_sounds(world: &mut World) {
             (
                 owner,
                 alias,
-                vector(runtime, object, "origin"),
+                super::vehicles::flight::gunner::muzzle_of(runtime, object)
+                    .unwrap_or_else(|| vector(runtime, object, "origin")),
                 u32::try_from(number).ok(),
             )
         })

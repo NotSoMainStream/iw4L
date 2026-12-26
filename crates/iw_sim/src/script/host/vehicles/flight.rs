@@ -49,6 +49,7 @@ const USE: u32 = buttons::USE | buttons::USE_RELOAD;
 const SWITCH_VIEW: u32 = buttons::MELEE_CHARGE;
 const FIRE_GUNS: u32 = buttons::ATTACK;
 const FIRE_ROCKETS: u32 = buttons::THROW;
+const SPIN_BARRELS: u32 = buttons::THROW;
 const FIRING_ARC: f32 = 40.0;
 const PILOT_TAGS: [&str; 3] = ["tag_pilot1", "tag_driver", "tag_pilot"];
 const EYE_FROM_SEAT: Vec3 = Vec3::new(-8.0, 0.0, 23.5);
@@ -82,7 +83,6 @@ const HELICOPTER_NAMES: [&str; 10] = [
     "helicopter",
 ];
 const BLACK_HAWK: &str = "vehicle_blackhawk_minigun_hero";
-const DOOR_YAW: f32 = -90.0;
 const GUNSHIP: &str = "apache";
 const GUNSHIP_DEFINITION: &str = "cobra_minigun_mp";
 const PART_NAMES: [&str; 10] = [
@@ -864,7 +864,7 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
             world,
             client,
             if entering {
-                [15.0, yaw + DOOR_YAW, 0.0]
+                [0.0, yaw + crate::door_gun::REST_YAW, 0.0]
             } else {
                 [0.0, yaw, 0.0]
             },
@@ -880,7 +880,7 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
             tell(
                 world,
                 client,
-                "Side gun   Mouse aims   Fire shoots   WASD flies   Q/E turn   V returns to chase",
+                "Side gun   Mouse aims   Fire shoots   Aim spins the barrels   WASD flies   Q/E turn   V returns to chase",
             );
         }
         return;
@@ -1213,18 +1213,6 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
         if let Some(stick) = &mut stick {
             stick.course = angles[1];
         }
-        if let Some(client) = pilot_of(world, id)
-            && let Some(ps) = world.player(crate::ClientId(client))
-        {
-            let [pitch, yaw, _] = ps.viewangles;
-            let off = math_iw4::angle_subtract(yaw, old + DOOR_YAW).clamp(-60.0, 60.0);
-            let next = [
-                math_iw4::angle_subtract(pitch, 0.0).clamp(-20.0, 65.0),
-                math_iw4::angle_subtract(angles[1] + DOOR_YAW + off, 0.0),
-                0.0,
-            ];
-            links::write_view(world, client, next);
-        }
     } else if let Some(yaw) = stick.and_then(|stick| stick.yaw) {
         turn(&mut angles[1], &mut angular[1], yaw, YAW_LIMITS);
         if let Some(stick) = &mut stick {
@@ -1310,11 +1298,16 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
     let frame = airframe(world, id);
     let inside = frame.and_then(|frame| frame.camera());
     let gunning = frame.is_some_and(|frame| frame.gunning());
+    let door = frame.is_some_and(|frame| frame.view == View::Door);
     let (origin, angles) = presence::drawn_pose(world, id).map_or_else(
         || pose(world, id),
         |(origin, angles)| (Vec3::from_array(origin), angles),
     );
-    let roll = if inside.is_some() && !gunning {
+    let number = world.round_script.entities[&id].number;
+    let carrier_yaw = airframe_mut(world, id)
+        .and_then(|frame| frame.turret.as_mut())
+        .map(|gun| std::mem::replace(&mut gun.carrier_yaw, angles[1]));
+    let roll = if inside.is_some() && !gunning && !door {
         angles[2]
     } else {
         0.0
@@ -1326,6 +1319,15 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
         .map(|ps| ps.viewangles)
     else {
         return;
+    };
+    let view = match carrier_yaw.filter(|_| door) {
+        Some(old) => {
+            let turned = math_iw4::angle_subtract(angles[1], old);
+            let view = crate::door_gun::limit([view[0], view[1] + turned, 0.0], angles[1]);
+            links::write_view(world, client, view);
+            view
+        }
+        None => view,
     };
     let pitch = math_iw4::angle_subtract(view[0], 0.0);
     let angles = [
@@ -1351,24 +1353,19 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
         Some(eye) => origin + seated[0] * eye.x + seated[1] * eye.y + seated[2] * eye.z,
         None => focus + (back - focus) * trace.fraction,
     };
-    let camera = if frame.is_some_and(|frame| frame.view == View::Door) {
-        let (forward, _, up) = math_iw4::angle_vectors(angles);
-        camera - Vec3::from_array(forward) * 21.0 + Vec3::from_array(up) * 13.0
-    } else {
-        camera
-    };
     // The renderer hides the entity a linked view names.
-    let entity_num = if gunning {
-        world.round_script.entities[&id].number
-    } else {
-        client as i32
-    };
+    let entity_num = if gunning { number } else { client as i32 };
+    let origin = camera.to_array();
     world
         .client_meta_mut(crate::ClientId(client))
-        .linked_weapon_view = Some(crate::LinkedWeaponView {
-        entity_num,
-        origin: camera.to_array(),
-        angles,
+        .linked_weapon_view = Some(if door {
+        crate::LinkedWeaponView::at_door_gun(number, origin, angles)
+    } else {
+        crate::LinkedWeaponView {
+            entity_num,
+            origin,
+            angles,
+        }
     });
 }
 
@@ -1391,7 +1388,13 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
     let target = client
         .and_then(|client| gunner_input(world, id, client))
         .map(|(point, _)| Vec3::from_array(point));
-    let trigger = held & FIRE_GUNS != 0 && (!frame.door_gun() || frame.view == View::Door);
+    let held = if frame.door_gun() && frame.view != View::Door {
+        0
+    } else {
+        held
+    };
+    let trigger = held & FIRE_GUNS != 0;
+    gunner::turn_barrels(world, id, held & (FIRE_GUNS | SPIN_BARRELS) != 0)?;
     gunner::operate(world, id, pilot, target, trigger)?;
     let mut firing = false;
     for gun in frame.guns.into_iter().flatten() {
@@ -1400,21 +1403,16 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
     }
     if let Some(entity) = world.round_script.entities.get_mut(&id) {
         entity.loop_sound = if trigger && frame.door_gun() {
-            Some("minigun_heli_gatling_fire".into())
+            Some(gunner::FIRE_LOOP.into())
         } else {
             firing.then(|| GUN_FIRE_LOOP.into())
         };
     }
-    if trigger != frame.trigger && (frame.door_gun() || frame.guns.iter().any(Option::is_some)) {
+    if trigger != frame.trigger && frame.guns.iter().any(Option::is_some) {
         if let Some(frame) = airframe_mut(world, id) {
             frame.trigger = trigger;
         }
-        let sound = match (frame.door_gun(), trigger) {
-            (true, true) => "minigun_heli_gatling_spinup1",
-            (true, false) => "minigun_heli_gatling_spindown4",
-            (false, true) => GUN_SPIN_UP,
-            (false, false) => GUN_SPIN_DOWN,
-        };
+        let sound = if trigger { GUN_SPIN_UP } else { GUN_SPIN_DOWN };
         audio::waits::play(world, &Value::Object(id), &[Value::string(sound)], false)?;
     }
     missiles::operate(world, id, pilot, target, held & FIRE_ROCKETS != 0)

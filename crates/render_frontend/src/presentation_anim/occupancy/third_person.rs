@@ -219,6 +219,8 @@ pub fn linked_weapon_camera(
 ) -> Option<WorldCameraPose> {
     let current = presented.snapshot()?.meta.for_client(local)?;
     let view = current.linked_weapon_view?;
+    let gun_vehicle = view.door_gun_vehicle();
+    let entity_num = gun_vehicle.unwrap_or(view.entity_num);
     let previous = presented
         .interpolation_pair()
         .and_then(|(before, _, fraction)| {
@@ -229,18 +231,18 @@ pub fn linked_weapon_camera(
                 && before
                     .meta
                     .generations
-                    .get(view.entity_num as usize)
+                    .get(entity_num as usize)
                     .zip(
                         presented
                             .snapshot()?
                             .meta
                             .generations
-                            .get(view.entity_num as usize),
+                            .get(entity_num as usize),
                     )
                     .is_some_and(|(before, next)| before == next))
             .then_some((previous, fraction.clamp(0.0, 1.0)))
         });
-    Some(match previous {
+    let mut pose = match previous {
         Some((previous, fraction)) => WorldCameraPose {
             origin: std::array::from_fn(|i| {
                 previous.origin[i] + (view.origin[i] - previous.origin[i]) * fraction
@@ -254,7 +256,24 @@ pub fn linked_weapon_camera(
             origin: view.origin,
             angles: view.angles,
         },
-    })
+    };
+    if let Some(vehicle) = gun_vehicle {
+        let heading = |snapshot: &sim::Snapshot| {
+            let movers = &snapshot.meta.script_movers;
+            let mover = movers.iter().find(|mover| mover.state.number == vehicle)?;
+            Some(mover.state.apos_tr_base[1])
+        };
+        let mut yaw = heading(presented.snapshot()?)?;
+        if let Some((_, fraction)) = previous
+            && let Some(before) = presented
+                .interpolation_pair()
+                .and_then(|(before, _, _)| heading(before))
+        {
+            yaw = before + math_iw4::angle_subtract(yaw, before) * fraction;
+        }
+        pose.angles = sim::door_gun::limit(presented.player(local)?.viewangles, yaw);
+    }
+    Some(pose)
 }
 
 pub fn third_person_camera(

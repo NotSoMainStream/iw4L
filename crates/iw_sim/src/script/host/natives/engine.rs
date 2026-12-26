@@ -477,8 +477,18 @@ fn fx_on_tag(
     let name = name(world, int(args, 0)?)?;
     let entity = arg(args, 1)?.clone();
     let tag = string(args, 2)?;
-    let presence = runtime(world).presence_of(&entity);
-    let fallback = (origin_of(world, &entity)?, [0.0, 0.0, 1.0]);
+    named_fx_on_tag(world, &name, &entity, &tag, kind)
+}
+
+pub(crate) fn named_fx_on_tag(
+    world: &mut World,
+    name: &str,
+    entity: &Value,
+    tag: &str,
+    kind: entity_iw4::EntityEventKind,
+) -> Result<Value, String> {
+    let presence = runtime(world).presence_of(entity);
+    let fallback = (origin_of(world, entity)?, [0.0, 0.0, 1.0]);
     let frame = presence::settled(world);
     let number = presence.and_then(|id| frame.gentity_number(id));
     let content = frame.content();
@@ -492,7 +502,7 @@ fn fx_on_tag(
             .as_ref()
             .map(|dobj| {
                 let pose = dobj
-                    .tag_world_matrix(&tag)
+                    .tag_world_matrix(tag)
                     .and_then(|pose| content.scene_model_transform(owner, pose))
                     .map(|pose| {
                         (
@@ -500,12 +510,12 @@ fn fx_on_tag(
                             pose.x_axis.truncate().normalize_or_zero().to_array(),
                         )
                     });
-                (dobj.tag_bone(&tag), pose)
+                (dobj.tag_bone(tag), pose)
             })
     });
     let (bone, pose) = dobj.unwrap_or((None, None));
     let (origin, direction) = pose.unwrap_or(fallback);
-    let index = frame.effect_name_index(&name);
+    let index = frame.effect_name_index(name);
     match (number, bone.and_then(|bone| i32::try_from(bone).ok())) {
         (Some(number), Some(bone)) => {
             let tick = world.step_request.as_ref().expect("step_request").tick;

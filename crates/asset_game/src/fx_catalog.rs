@@ -1460,6 +1460,12 @@ fn resolve_material_visual(
         .or_else(|| alias.and_then(|target| materials.material_index(target)));
     let name = index
         .and_then(|i| materials.materials.get(i.get()).map(|m| m.name.to_string()))
+        .or_else(|| {
+            materials
+                .missing_material_name(slot)
+                .or_else(|| alias.and_then(|target| materials.missing_material_name(target)))
+                .map(str::to_owned)
+        })
         .filter(|n| !n.is_empty());
 
     OwnedFxVisual::Material {

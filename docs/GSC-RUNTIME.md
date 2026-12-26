@@ -534,7 +534,9 @@ Campaign map walks capture their Weapon/Vehicle definitions and related world,
 projectile and tracer models. LoadedWorld carries them to final match assembly;
 map rows replace matching common rows in place and retain their native script
 aliases. Source-zone effect pointers are resolved before merging; final linking
-uses owned names and leaves missing authored edges unresolved.
+uses owned names and leaves missing authored edges unresolved. A material that a
+zone only refers to keeps its name, so tracers and effects lent to another map
+find it there.
 
 `GetPlayerIntelIsFound(number)` and `SetPlayerIntelFound(number)` operate on64
 persistent local-profile bits numbered1..64. Invalid numbers read0 and do not

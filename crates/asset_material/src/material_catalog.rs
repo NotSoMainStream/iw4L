@@ -176,6 +176,10 @@ impl MaterialCatalog {
             .map(crate::WalkLocalMaterialIndex::from_walk)
     }
 
+    pub fn missing_material_name(&self, slot: impl Into<AssetPointerIdentity>) -> Option<&str> {
+        self.link.missing_material(slot)
+    }
+
     pub fn image_index(&self, slot: Ptr) -> Option<usize> {
         self.link.resolve(LinkKind::Image, slot)
     }
@@ -1023,15 +1027,16 @@ impl MaterialCatalog {
         }))
     }
 
-    fn reference_material_index(&self, s: &ZoneStream<'_>) -> Option<usize> {
-        let name = s
-            .latest_material()?
+    fn latest_material_reference(s: &ZoneStream<'_>) -> Option<AssetRef> {
+        s.latest_material()?
             .name
             .and_then(|name| s.cstr(name).ok())
-            .map(AssetRef::decode)?;
-        if !name.is_reference() {
-            return None;
-        }
+            .map(AssetRef::decode)
+            .filter(AssetRef::is_reference)
+    }
+
+    fn reference_material_index(&self, s: &ZoneStream<'_>) -> Option<usize> {
+        let name = Self::latest_material_reference(s)?;
         let namespace = self.capture_ns?;
         self.materials
             .iter()
@@ -1406,6 +1411,11 @@ impl AssetLinkSink for MaterialCatalog {
                     .capture_material(s)
                     .or_else(|| self.reference_material_index(s))
                 else {
+                    if let Some(name) = Self::latest_material_reference(s) {
+                        for slot in [Some(slot), insert_slot, header].into_iter().flatten() {
+                            self.link.note_missing_material(slot, name.as_str());
+                        }
+                    }
                     self.note_capture_gap();
                     return Ok(());
                 };

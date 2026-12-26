@@ -309,6 +309,16 @@ pub(crate) fn load_field(runtime: &RoundScript, id: u64, field: &str) -> Option<
         "stairsstate" => Some(Value::string(
             ["none", "up", "down"][usize::from(actor.motion.stairs_state)],
         )),
+        "lastenemysightpos" => Some(
+            runtime
+                .sentients
+                .get(&id)
+                .and_then(|s| s.target)
+                .filter(|target| runtime.can_receive_call(target))
+                .and_then(|target| actor.sentient_info.get(&target))
+                .and_then(|info| info.last_visible_position)
+                .map_or(Value::Undefined, Value::Vector),
+        ),
         "pathgoalpos" => Some(
             actor
                 .navigation
@@ -395,6 +405,7 @@ pub(crate) fn store_field(
             "teammovewaittime",
             "stairsstate",
             "facemotion",
+            "lastenemysightpos",
             "pathgoalpos",
             "doingambush",
             "desiredangle",

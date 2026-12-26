@@ -385,6 +385,7 @@ fn update_cache(
     world: &mut World,
     id: u64,
     target: u64,
+    sight_point: [f32; 3],
     visible: bool,
     now: i32,
 ) -> Result<(), String> {
@@ -403,6 +404,7 @@ fn update_cache(
     info.visibility_updated_at = Some(now);
     if visible {
         info.last_visible_time = Some(now);
+        info.last_visible_position = Some(sight_point);
         info.last_known_time = now;
         info.last_known_position = Some(at);
         info.attack_time = 0;
@@ -495,7 +497,7 @@ fn can_see_internal(
             .and_then(|eyes| eyes.traced((id, target), line))
             .unwrap_or_else(|| is_clear(world, (id, target), line));
     if is_sentient {
-        update_cache(world, id, target, visible, now)?;
+        update_cache(world, id, target, to, visible, now)?;
     }
     if visible && reciprocal {
         let (cosine, skip_check) = fov(world, target, id, now);
@@ -505,7 +507,7 @@ fn can_see_internal(
             .max_distance_sq
             .min(runtime.sentients[&id].max_visible_dist.powi(2));
         let visible = skip_check || in_range(to, from, reverse_forward, cosine, maximum);
-        update_cache(world, target, id, visible, now)?;
+        update_cache(world, target, id, from, visible, now)?;
     }
     Ok(visible)
 }

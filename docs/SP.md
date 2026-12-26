@@ -160,7 +160,10 @@ format facts to stay compatible with, not code.
    `enemy` by the retail threat score (seen 1000 / remembered 500, current-enemy
    bonus, `threatbias` and group bias, nearness within 2500, −150 per other
    attacker, 100 × how much better the target shoots at that range (AI: weapon
-   graph; player: `ai_playerNear/FarAccuracy` × 5); memory 10 s); `createthreatbiasgroup`/`setthreatbiasgroup`/`setignoremegroup`/`setthreatbias` feed it (`ignoreme`/`ignoreall`/`favoriteenemy` too; `setentitytarget` overrides it until `clearentitytarget`); `shoot` scales the area of the soldier's
+   graph; player: `ai_playerNear/FarAccuracy` × 5); memory 10 s).
+   `lastEnemySightPos` exposes the current enemy's last visible aim point.
+   Sound and shared contacts never move it. Without a sighting it is undefined.
+   `createthreatbiasgroup`/`setthreatbiasgroup`/`setignoremegroup`/`setthreatbias` affect enemy selection (`ignoreme`/`ignoreall`/`favoriteenemy` too; `setentitytarget` overrides it until `clearentitytarget`); `shoot` scales the area of the soldier's
    bullet spread cone inversely with script `accuracy` (1 leaves it unchanged,
    0 gives maximum spread). It fires the actor's weapon through the turret
    bullet path, which raises `EV_FIRE_WEAPON` (fire sound, muzzle flash on the

@@ -15,9 +15,11 @@ const SHAKE_SECONDS: f32 = 0.5;
 const SHAKE_RADIUS: f32 = 1000.0;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ChinGun {
+pub(crate) struct MountedGun {
     weapon: u32,
     pub(super) eye: Vec3,
+    pub(super) door: bool,
+    spin: f32,
     aim: [f32; 2],
     next_shot_ms: i32,
 }
@@ -33,13 +35,24 @@ pub(super) fn mount(
     world: &mut World,
     id: u64,
     local: impl Fn([f32; 3]) -> Vec3,
-) -> Option<ChinGun> {
-    let weapon = crate::script_player::weapon_named(world, WEAPON).ok()?;
+    door: bool,
+) -> Option<MountedGun> {
+    let weapon = crate::script_player::weapon_named(
+        world,
+        if door {
+            "weapon_blackhawk_minigun"
+        } else {
+            WEAPON
+        },
+    )
+    .ok()?;
     world.combat_facts_for(weapon)?;
     presence::tag_world(world, id, MUZZLE_TAG)?;
-    let (eye, _) = presence::tag_world(world, id, EYE_TAG)?;
-    Some(ChinGun {
+    let (eye, _) = presence::tag_world(world, id, if door { "tag_barrel" } else { EYE_TAG })?;
+    Some(MountedGun {
         weapon,
+        door,
+        spin: 0.0,
         eye: local(eye),
         aim: [0.0; 2],
         next_shot_ms: 0,
@@ -47,18 +60,20 @@ pub(super) fn mount(
 }
 
 pub(crate) fn turned_parts(heli: &Heli) -> Option<Vec<xmodel_runtime::TagRotation>> {
-    let [pitch, yaw] = heli.flight?.chin?.aim;
-    Some(
-        [
-            ("tag_turret", [0.0, yaw, 0.0]),
-            ("tag_barrel", [pitch, 0.0, 0.0]),
-        ]
-        .map(|(tag, angles)| xmodel_runtime::TagRotation {
-            tag: tag.into(),
-            angles,
-        })
-        .into(),
-    )
+    let gun = heli.flight?.turret?;
+    let [pitch, yaw] = gun.aim;
+    let rotation = |tag: &str, angles| xmodel_runtime::TagRotation {
+        tag: tag.into(),
+        angles,
+    };
+    let mut parts = vec![
+        rotation("tag_turret", [0.0, yaw, 0.0]),
+        rotation("tag_barrel", [pitch, 0.0, 0.0]),
+    ];
+    if gun.door {
+        parts.push(rotation("spin_jnt", [0.0, 0.0, gun.spin]));
+    }
+    Some(parts)
 }
 
 pub(crate) fn scoped(runtime: &RoundScript) -> bool {
@@ -139,6 +154,43 @@ pub(super) fn swap_polarity(world: &mut World, client: u32) {
     see(world, client, name);
 }
 
+fn explode(world: &mut World, pilot: crate::ClientId, weapon: u32, origin: [f32; 3]) {
+    let (Some(facts), Some(life)) = (
+        world.equipment_facts_for(weapon),
+        world.client_meta(pilot).map(|meta| meta.life_sequence),
+    ) else {
+        return;
+    };
+    let tick = world.step_request.as_ref().expect("step_request").tick;
+    let radius = facts.explosion_radius.max(0) as f32;
+    crate::damage::apply_explosion_blast(
+        world,
+        tick,
+        &crate::damage::ExplosionBlast {
+            cone: None,
+            origin,
+            radius,
+            inner_damage: facts.explosion_inner_damage as f32,
+            outer_damage: facts.explosion_outer_damage.max(0) as f32,
+            weapon,
+            source: crate::DamageSource::Projectile(crate::ProjectileId(0)),
+            attacker: crate::ProjectileOwner::Player {
+                client: pilot,
+                life,
+            },
+            killcam_entity_start_time: crate::level_time_ms(tick),
+        },
+    );
+    crate::damage::apply_shared_glass_blast(
+        world,
+        tick,
+        origin,
+        facts.explosion_inner_damage,
+        facts.explosion_outer_damage,
+        radius,
+    );
+}
+
 pub(super) fn operate(
     world: &mut World,
     id: u64,
@@ -146,10 +198,13 @@ pub(super) fn operate(
     target: Option<Vec3>,
     trigger: bool,
 ) -> Result<(), String> {
-    let Some((frame, gun)) = airframe(world, id).and_then(|frame| Some((frame, frame.chin?)))
+    let Some((frame, gun)) = airframe(world, id).and_then(|frame| Some((frame, frame.turret?)))
     else {
         return Ok(());
     };
+    if gun.door && frame.view != View::Door {
+        return Ok(());
+    }
     let axis = math_iw4::angles_to_axis(pose(world, id).1).map(Vec3::from_array);
     let toward = |from: [f32; 3]| {
         target
@@ -165,8 +220,16 @@ pub(super) fn operate(
         .fire_time_ms
         .max(1);
     let firing = trigger && now >= gun.next_shot_ms;
-    if let Some(gun) = airframe_mut(world, id).and_then(|frame| frame.chin.as_mut()) {
-        gun.aim = [local[0], local[1]];
+    if let Some(gun) = airframe_mut(world, id).and_then(|frame| frame.turret.as_mut()) {
+        let yaw = if gun.door {
+            math_iw4::angle_subtract(local[1], DOOR_YAW)
+        } else {
+            local[1]
+        };
+        gun.aim = [local[0], yaw];
+        if gun.door && trigger {
+            gun.spin = (gun.spin + 80.0) % 360.0;
+        }
         if firing {
             gun.next_shot_ms = gun.next_shot_ms.max(now - crate::MATCH_TICK_MS as i32) + interval;
         }
@@ -177,7 +240,11 @@ pub(super) fn operate(
     let from = turrets::muzzle(world, id);
     let direction =
         natives::math::sample_shot_direction(world, toward(from), SPREAD_DEGREES)?.to_array();
-    let shot = turrets::fire_bullet(world, id, from, direction, gun.weapon, pilot, None)?;
+    let (shot, impact) =
+        turrets::fire_bullet_at(world, id, from, direction, gun.weapon, pilot, None)?;
+    if let (true, Some(at), Some(pilot)) = (gun.door, impact, pilot) {
+        explode(world, pilot, gun.weapon, at);
+    }
     turrets::announce_shot(
         world,
         id,
@@ -188,9 +255,9 @@ pub(super) fn operate(
             origin: from,
             direction,
         },
-        pilot.filter(|_| frame.view != View::Chase),
+        pilot.filter(|_| frame.view != View::Chase && !gun.door),
     );
-    if frame.gunning() {
+    if frame.gunning() || gun.door {
         let shake = [
             Value::Float(SHAKE),
             Value::Float(SHAKE_SECONDS),

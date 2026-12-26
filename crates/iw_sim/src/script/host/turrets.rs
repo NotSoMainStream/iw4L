@@ -855,6 +855,18 @@ pub(crate) fn fire_bullet(
     attacker: Option<ClientId>,
     attacker_entity: Option<crate::ScriptModelId>,
 ) -> Result<u32, String> {
+    fire_bullet_at(world, object, from, dir, weapon, attacker, attacker_entity).map(|shot| shot.0)
+}
+
+pub(crate) fn fire_bullet_at(
+    world: &mut World,
+    object: u64,
+    from: [f32; 3],
+    dir: [f32; 3],
+    weapon: u32,
+    attacker: Option<ClientId>,
+    attacker_entity: Option<crate::ScriptModelId>,
+) -> Result<(u32, Option<[f32; 3]>), String> {
     let facts = world
         .combat_facts_for(weapon)
         .ok_or("bullet weapon has no executable firing facts")?;
@@ -911,7 +923,7 @@ pub(crate) fn fire_bullet(
         ..
     } = outcome
     else {
-        return Ok(correlation);
+        return Ok((correlation, None));
     };
     let distance = (0..3)
         .map(|i| (end[i] - from[i]).powi(2))
@@ -931,7 +943,7 @@ pub(crate) fn fire_bullet(
         ColliderId::Player { .. } | ColliderId::World { .. } => None,
         _ => match collider_entity(world, collider) {
             Value::Object(hit) => Some(hit),
-            _ => return Ok(correlation),
+            _ => return Ok((correlation, Some(end))),
         },
     };
     let runtime = &world.round_script;
@@ -989,13 +1001,13 @@ pub(crate) fn fire_bullet(
     let runtime = &world.round_script;
     let target = match collider {
         ColliderId::Player { client, .. } => crate::script::HitTarget::Player(client),
-        ColliderId::World { .. } => return Ok(correlation),
+        ColliderId::World { .. } => return Ok((correlation, Some(end))),
         _ => match hit.and_then(|hit| runtime.entities.get(&hit)) {
             Some(e) if e.can_damage => match e.presence {
                 Some(presence) => crate::script::HitTarget::Entity(presence),
-                None => return Ok(correlation),
+                None => return Ok((correlation, Some(end))),
             },
-            _ => return Ok(correlation),
+            _ => return Ok((correlation, Some(end))),
         },
     };
     let inflictor = runtime.entities.get(&object).and_then(|e| e.presence);
@@ -1012,5 +1024,5 @@ pub(crate) fn fire_bullet(
         flags: 0,
         hitloc,
     });
-    Ok(correlation)
+    Ok((correlation, Some(end)))
 }

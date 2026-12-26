@@ -45,7 +45,25 @@ const LITTLE_BIRD_ARMAMENT: Loan = Loan {
     strings: &[],
 };
 
-const LOANS: [Loan; 2] = [
+const BLACK_HAWK: Loan = Loan {
+    name: "Black Hawk",
+    lender: "dcburning",
+    localized: None,
+    vehicle: Some("blackhawk_minigun"),
+    models: &["vehicle_blackhawk_minigun_hero"],
+    weapons: &["weapon_blackhawk_minigun"],
+    missiles: &[],
+    sounds: &[
+        "minigun_heli_gatling_fire",
+        "minigun_heli_gatling_spin",
+        "minigun_heli_gatling_spinup1",
+        "minigun_heli_gatling_spindown4",
+    ],
+    strings: &[],
+};
+
+const LOANS: [Loan; 3] = [
+    BLACK_HAWK,
     Loan {
         vehicle: Some("littlebird"),
         models: &[
@@ -92,7 +110,7 @@ pub(super) fn start(
     let loans: &[Loan] = match profile {
         asset_core::RuntimeProfile::Campaign => &LOANS,
         asset_core::RuntimeProfile::Multiplayer if family == asset_core::FamilyId::IW4 => {
-            &[LITTLE_BIRD_ARMAMENT]
+            &[LITTLE_BIRD_ARMAMENT, BLACK_HAWK]
         }
         _ => return Vec::new(),
     };

@@ -81,6 +81,8 @@ const HELICOPTER_NAMES: [&str; 10] = [
     "ch46",
     "helicopter",
 ];
+const BLACK_HAWK: &str = "vehicle_blackhawk_minigun_hero";
+const DOOR_YAW: f32 = -90.0;
 const GUNSHIP: &str = "apache";
 const GUNSHIP_DEFINITION: &str = "cobra_minigun_mp";
 const PART_NAMES: [&str; 10] = [
@@ -92,6 +94,7 @@ enum View {
     Chase,
     Cockpit,
     Gunner,
+    Door,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -100,7 +103,7 @@ pub(crate) struct Airframe {
     grounded: bool,
     view: View,
     eye: Option<Vec3>,
-    chin: Option<gunner::ChinGun>,
+    turret: Option<gunner::MountedGun>,
     guns: [Option<u64>; 2],
     trigger: bool,
     racks: missiles::Racks,
@@ -108,7 +111,11 @@ pub(crate) struct Airframe {
 
 impl Airframe {
     fn armed(&self) -> bool {
-        self.racks.loaded() || self.chin.is_some() || self.guns.iter().any(Option::is_some)
+        self.racks.loaded() || self.turret.is_some() || self.guns.iter().any(Option::is_some)
+    }
+
+    fn door_gun(&self) -> bool {
+        self.turret.is_some_and(|gun| gun.door)
     }
 
     fn gunning(&self) -> bool {
@@ -117,11 +124,13 @@ impl Airframe {
 
     fn next_view(&self) -> View {
         let cockpit = self.eye.map(|_| View::Cockpit);
-        let gunner = self.chin.map(|_| View::Gunner);
+        let gunner = self
+            .turret
+            .map(|gun| if gun.door { View::Door } else { View::Gunner });
         match self.view {
             View::Chase => cockpit.or(gunner),
             View::Cockpit => gunner,
-            View::Gunner => None,
+            View::Gunner | View::Door => None,
         }
         .unwrap_or(View::Chase)
     }
@@ -130,7 +139,7 @@ impl Airframe {
         match self.view {
             View::Chase => None,
             View::Cockpit => self.eye,
-            View::Gunner => self.chin.map(|gun| gun.eye),
+            View::Door | View::Gunner => self.turret.map(|gun| gun.eye),
         }
     }
 }
@@ -176,6 +185,7 @@ struct Stick {
     boost: bool,
     course: f32,
     yaw: Option<f32>,
+    yaw_input: f32,
     nose_down: f32,
 }
 
@@ -184,6 +194,11 @@ fn squash(name: &str) -> String {
 }
 
 fn helicopter_rank(name: &str) -> Option<usize> {
+    if name.eq_ignore_ascii_case(BLACK_HAWK) {
+        return HELICOPTER_NAMES
+            .iter()
+            .position(|kind| *kind == "blackhawk");
+    }
     let lower = name.to_ascii_lowercase();
     if !lower.starts_with("vehicle_") || PART_NAMES.iter().any(|part| lower.contains(part)) {
         return None;
@@ -221,6 +236,13 @@ pub(crate) fn choose_model(models: &[String], requested: &str) -> Result<String,
             .ok_or_else(|| format!("no Little Bird model here; {}", listed()));
     }
     let wanted = squash(requested);
+    if wanted == "blackhawk" {
+        return models
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(BLACK_HAWK))
+            .cloned()
+            .ok_or_else(|| "the gunner Black Hawk requires the dcburning campaign zone".into());
+    }
     models
         .iter()
         .find(|name| name.eq_ignore_ascii_case(requested))
@@ -516,7 +538,10 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
     let kind = helicopter_rank(&model).map(|rank| HELICOPTER_NAMES[rank]);
     let definition = world
         .vehicle_definitions()
-        .find(|name| kind == Some(GUNSHIP) && *name == GUNSHIP_DEFINITION)
+        .find(|name| {
+            (kind == Some(GUNSHIP) && *name == GUNSHIP_DEFINITION)
+                || (model.eq_ignore_ascii_case(BLACK_HAWK) && *name == "blackhawk_minigun")
+        })
         .or_else(|| {
             world
                 .vehicle_definitions()
@@ -549,7 +574,7 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
                 grounded: false,
                 view: View::Chase,
                 eye: None,
-                chin: None,
+                turret: None,
                 guns: [None; 2],
                 trigger: false,
                 racks: missiles::Racks::default(),
@@ -567,18 +592,24 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
     }
     let rotor = kind.and_then(|kind| world.rotor_clip(kind));
     let size = physics::bounds(world, id)?.1;
-    let frame = equip(world, id, &model)?;
+    let frame = match equip(world, id, &model) {
+        Ok(frame) => frame,
+        Err(message) => {
+            remove(world, id);
+            return Err(message);
+        }
+    };
     let entity = world.round_script.entities.get_mut(&id).unwrap();
     entity.can_damage = false;
     entity.anim_op = rotor.map(|clip| Some(clip.as_str().into()));
     diag::info!(
         Sim,
-        "littlebird: client={client} model={model} definition={definition:?} half={size:.0} rotor={} eye={:?} guns={} rockets={} chin={}",
+        "littlebird: client={client} model={model} definition={definition:?} half={size:.0} rotor={} eye={:?} guns={} rockets={} turret={}",
         entity.anim_op.is_some(),
         frame.eye,
         frame.guns.iter().flatten().count(),
         frame.racks.loaded(),
-        frame.chin.is_some()
+        frame.turret.is_some()
     );
     board(world, client, id)?;
     for parked in parked(world) {
@@ -620,7 +651,9 @@ fn equip(world: &mut World, id: u64, model: &str) -> Result<Airframe, String> {
     };
     let rank = helicopter_rank(model);
     let gunship = rank.is_some_and(|rank| HELICOPTER_NAMES[rank] == GUNSHIP);
+    let door = model.eq_ignore_ascii_case(BLACK_HAWK);
     let from_seat = match rank {
+        _ if door => Some(Vec3::new(-5.0, 0.0, 31.0)),
         Some(0) => Some(EYE_FROM_SEAT),
         Some(_) if gunship => Some(GUNSHIP_EYE_FROM_SEAT),
         _ => None,
@@ -631,24 +664,29 @@ fn equip(world: &mut World, id: u64, model: &str) -> Result<Airframe, String> {
             .find_map(|tag| presence::tag_world(world, id, tag))
             .map(|(at, _)| local(at) + from_seat)
     });
-    let chin = gunship.then(|| gunner::mount(world, id, local)).flatten();
+    let turret = (gunship || door)
+        .then(|| gunner::mount(world, id, local, door))
+        .flatten();
+    if door && (eye.is_none() || turret.is_none()) {
+        return Err("Black Hawk cockpit or side minigun unavailable".into());
+    }
     let gun = GUN_WEAPONS
         .into_iter()
-        .filter(|_| !gunship)
+        .filter(|_| !gunship && !door)
         .find(|name| crate::script_player::weapon_named(world, name).is_ok());
     let guns = GUN_MOUNTS.map(|(tag, model)| {
         turrets::mount(world, id, tag, gun?, model)
             .inspect_err(|error| diag::warn!(Sim, "littlebird: no gun on {tag}: {error}"))
             .ok()
     });
-    let racks = if chin.is_some() || guns.iter().any(Option::is_some) {
+    let racks = if (gunship && turret.is_some()) || guns.iter().any(Option::is_some) {
         missiles::load(world, id, gunship)
     } else {
         missiles::Racks::default()
     };
     let frame = airframe_mut(world, id).ok_or("vehicle has no flight model")?;
     frame.eye = eye;
-    frame.chin = chin;
+    frame.turret = turret;
     frame.guns = guns;
     frame.racks = racks;
     Ok(*frame)
@@ -785,7 +823,15 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
     let guns = frame.is_some_and(|frame| frame.guns.iter().any(Option::is_some));
     let rockets = frame.is_some_and(|frame| frame.racks.loaded());
     let switchable = frame.is_some_and(|frame| frame.racks.switchable());
-    let gunner = frame.is_some_and(|frame| frame.chin.is_some());
+    if frame.is_some_and(|frame| frame.door_gun()) {
+        tell(
+            world,
+            client,
+            "V cycles chase / cockpit / side gun. Use exits from chase or cockpit.",
+        );
+        return Ok(());
+    }
+    let gunner = frame.is_some_and(|frame| frame.turret.is_some());
     let cockpit = !gunner && frame.is_some_and(|frame| frame.eye.is_some());
     let help: String = [
         (guns, "Fire: miniguns   "),
@@ -811,6 +857,34 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
     let left = std::mem::replace(&mut frame.view, next);
     let gunning = frame.gunning();
     show_crew(world, vehicle, next != View::Cockpit);
+    if next == View::Door || left == View::Door {
+        let yaw = pose(world, vehicle).1[1];
+        let entering = next == View::Door;
+        links::write_view(
+            world,
+            client,
+            if entering {
+                [15.0, yaw + DOOR_YAW, 0.0]
+            } else {
+                [0.0, yaw, 0.0]
+            },
+        );
+        if let Some(reticle) = world.round_script.players[&client]
+            .piloting
+            .as_ref()
+            .and_then(|pilot| pilot.sights[0])
+        {
+            let _ = missiles::show_reticle(world, reticle, entering);
+        }
+        if entering {
+            tell(
+                world,
+                client,
+                "Side gun   Mouse aims   Fire shoots   WASD flies   Q/E turn   V returns to chase",
+            );
+        }
+        return;
+    }
     if left != View::Gunner && !gunning {
         return;
     }
@@ -840,7 +914,8 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
 }
 
 fn show_crew(world: &mut World, vehicle: u64, shown: bool) {
-    if airframe(world, vehicle).is_none_or(|frame| frame.chin.is_none()) {
+    let door = airframe(world, vehicle).is_some_and(|frame| frame.door_gun());
+    if airframe(world, vehicle).is_none_or(|frame| frame.turret.is_none()) {
         return;
     }
     presence::settle_collision(world);
@@ -856,7 +931,11 @@ fn show_crew(world: &mut World, vehicle: u64, shown: bool) {
         return;
     };
     let pilot = PartSelection::One {
-        tag: GUNSHIP_PILOT,
+        tag: if door {
+            "front_door_l_jnt"
+        } else {
+            GUNSHIP_PILOT
+        },
         model: None,
     };
     if let Err(error) = dobj.set_parts_hidden(pilot, !shown) {
@@ -898,6 +977,11 @@ fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
         if let Some(frame) = airframe_mut(world, pilot.vehicle) {
             frame.view = View::Chase;
         }
+    }
+    if let Some(frame) = airframe_mut(world, pilot.vehicle)
+        && frame.door_gun()
+    {
+        frame.view = View::Chase;
     }
     let flown = world
         .round_script
@@ -990,7 +1074,9 @@ pub(super) fn seat_players(world: &mut World) {
             switch_view(world, client, pilot.vehicle);
         } else if used && pilot.scope.is_some() {
             gunner::swap_polarity(world, client);
-        } else if used {
+        } else if used
+            && !airframe(world, pilot.vehicle).is_some_and(|frame| frame.view == View::Door)
+        {
             match exit_spot(world, pilot.vehicle, EXIT_DROP) {
                 Some(spot) => release(world, client, Some(spot)),
                 None => tell(world, client, "Land in the open to get out"),
@@ -1037,7 +1123,8 @@ fn stick(world: &World, vehicle: u64) -> Option<Stick> {
     if world.client_meta(id)?.controls.frozen {
         return Some(Stick::default());
     }
-    let gunning = airframe(world, vehicle).is_some_and(|frame| frame.gunning());
+    let frame = airframe(world, vehicle)?;
+    let gunning = frame.gunning() || frame.view == View::Door;
     let slot = world.round_script.players.get(&client)?;
     let held = |mask: u32| slot.held_buttons & mask != 0;
     let axis = |value: i8| (f32::from(value) / 127.0).clamp(-1.0, 1.0);
@@ -1048,6 +1135,7 @@ fn stick(world: &World, vehicle: u64) -> Option<Stick> {
             - f32::from(u8::from(held(buttons::CROUCH | buttons::PRONE))),
         boost: held(buttons::SPRINT),
         course: yaw,
+        yaw_input: f32::from(u8::from(held(buttons::CHANGE_ZOOM))) - f32::from(u8::from(held(USE))),
         yaw: (!gunning).then_some(yaw),
         nose_down: if gunning { 0.0 } else { aim_tilt(pitch) },
     })
@@ -1116,7 +1204,28 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     let mut velocity = Vec3::from_array(heli.velocity);
 
     let start = origin + rotated(center, angles);
-    if let Some(yaw) = stick.and_then(|stick| stick.yaw) {
+    if frame.view == View::Door {
+        let old = angles[1];
+        let wanted = stick.map_or(0.0, |s| s.yaw_input) * 65.0;
+        let step = YAW_LIMITS[1] * TICK_S;
+        angular[1] += (wanted - angular[1]).clamp(-step, step);
+        angles[1] = math_iw4::angle_subtract(old + angular[1] * TICK_S, 0.0);
+        if let Some(stick) = &mut stick {
+            stick.course = angles[1];
+        }
+        if let Some(client) = pilot_of(world, id)
+            && let Some(ps) = world.player(crate::ClientId(client))
+        {
+            let [pitch, yaw, _] = ps.viewangles;
+            let off = math_iw4::angle_subtract(yaw, old + DOOR_YAW).clamp(-60.0, 60.0);
+            let next = [
+                math_iw4::angle_subtract(pitch, 0.0).clamp(-20.0, 65.0),
+                math_iw4::angle_subtract(angles[1] + DOOR_YAW + off, 0.0),
+                0.0,
+            ];
+            links::write_view(world, client, next);
+        }
+    } else if let Some(yaw) = stick.and_then(|stick| stick.yaw) {
         turn(&mut angles[1], &mut angular[1], yaw, YAW_LIMITS);
         if let Some(stick) = &mut stick {
             stick.course = angles[1];
@@ -1242,6 +1351,12 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
         Some(eye) => origin + seated[0] * eye.x + seated[1] * eye.y + seated[2] * eye.z,
         None => focus + (back - focus) * trace.fraction,
     };
+    let camera = if frame.is_some_and(|frame| frame.view == View::Door) {
+        let (forward, _, up) = math_iw4::angle_vectors(angles);
+        camera - Vec3::from_array(forward) * 21.0 + Vec3::from_array(up) * 13.0
+    } else {
+        camera
+    };
     // The renderer hides the entity a linked view names.
     let entity_num = if gunning {
         world.round_script.entities[&id].number
@@ -1276,7 +1391,7 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
     let target = client
         .and_then(|client| gunner_input(world, id, client))
         .map(|(point, _)| Vec3::from_array(point));
-    let trigger = held & FIRE_GUNS != 0;
+    let trigger = held & FIRE_GUNS != 0 && (!frame.door_gun() || frame.view == View::Door);
     gunner::operate(world, id, pilot, target, trigger)?;
     let mut firing = false;
     for gun in frame.guns.into_iter().flatten() {
@@ -1284,13 +1399,22 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
         firing |= turrets::drive(world, gun, id, pilot, aim, trigger, flash_hidden_from)?;
     }
     if let Some(entity) = world.round_script.entities.get_mut(&id) {
-        entity.loop_sound = firing.then(|| GUN_FIRE_LOOP.into());
+        entity.loop_sound = if trigger && frame.door_gun() {
+            Some("minigun_heli_gatling_fire".into())
+        } else {
+            firing.then(|| GUN_FIRE_LOOP.into())
+        };
     }
-    if trigger != frame.trigger && frame.guns.iter().any(Option::is_some) {
+    if trigger != frame.trigger && (frame.door_gun() || frame.guns.iter().any(Option::is_some)) {
         if let Some(frame) = airframe_mut(world, id) {
             frame.trigger = trigger;
         }
-        let sound = if trigger { GUN_SPIN_UP } else { GUN_SPIN_DOWN };
+        let sound = match (frame.door_gun(), trigger) {
+            (true, true) => "minigun_heli_gatling_spinup1",
+            (true, false) => "minigun_heli_gatling_spindown4",
+            (false, true) => GUN_SPIN_UP,
+            (false, false) => GUN_SPIN_DOWN,
+        };
         audio::waits::play(world, &Value::Object(id), &[Value::string(sound)], false)?;
     }
     missiles::operate(world, id, pilot, target, held & FIRE_ROCKETS != 0)

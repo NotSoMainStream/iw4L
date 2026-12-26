@@ -33,6 +33,9 @@ pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
     registry.register(crate::CommandSpec::new("littlebird").usage(
         "littlebird [list | <model>] — spawn and fly a helicopter this level loads; repeat to remove it (needs cheats)",
     ));
+    registry.register(crate::CommandSpec::new("blackhawk").usage(
+        "blackhawk — fly the Black Hawk. Melee cycles chase, cockpit and side gunner views (needs cheats)",
+    ));
     registry.register(crate::CommandSpec::new("apache").usage(
         "apache — spawn and fly the Chopper Gunner Apache; melee enters its gunner view; repeat to remove it (needs cheats)",
     ));
@@ -191,9 +194,9 @@ pub(crate) fn route_debug_move_commands(
                 }
                 console.echo_line(format!("{}: queued toggle", cmd.name));
             }
-            "littlebird" | "apache" => {
+            "littlebird" | "apache" | "blackhawk" => {
                 let requested = match cmd.args.as_slice() {
-                    [] if cmd.name == "apache" => "apache",
+                    [] if cmd.name == "apache" || cmd.name == "blackhawk" => cmd.name.as_str(),
                     [] => "",
                     [model] => model.as_str(),
                     _ => {

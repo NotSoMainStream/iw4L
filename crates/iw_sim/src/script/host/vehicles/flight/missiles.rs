@@ -88,7 +88,14 @@ pub(super) fn sights(world: &mut World, client: u32, frame: &Airframe) -> [Optio
     if !frame.armed() {
         return [None; 2];
     }
-    let gunship = frame.chin.is_some();
+    if frame.door_gun() {
+        let sight = hud::centered_shader(world, client, GUN_RETICLE.0, GUN_RETICLE.1).ok();
+        if let Some(sight) = sight {
+            let _ = show_reticle(world, sight, false);
+        }
+        return [sight, None];
+    }
+    let gunship = frame.turret.is_some();
     let (material, size) = if gunship { RETICLE } else { GUN_RETICLE };
     [
         hud::centered_shader(world, client, material, size).ok(),

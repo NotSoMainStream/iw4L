@@ -233,8 +233,9 @@ format facts to stay compatible with, not code.
    `nearclaimnode[andangle]`: at the claimed node (and within 45° of its yaw).
    `getvalidcoverpeekouts`: sides of a cover node with room to step out (32 units
    sideways, then clear ahead). `startcoverarrival` walks the actor to the
-   arrival start, then runs `cover_arrival` on root motion; a new route notifies
-   `cover_approach` when `requestarrivalnotify` is set. `disconnectpaths` keeps
+   arrival start, then runs `cover_arrival` on root motion; when `requestarrivalnotify` is set,
+   a moving soldier sends `cover_approach` with the final horizontal direction
+   once per move script and destination. The script decides whether to enter cover. `disconnectpaths` keeps
    routes out of the entity's box until `connectpaths`; `badplace_cylinder`/
    `badplace_brush` keep boxes out of the routes of actors on their teams
    until they lapse or `badplace_delete` (actors already inside stay). Stances: `allowstand`

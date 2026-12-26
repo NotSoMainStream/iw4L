@@ -97,6 +97,9 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
             (changed, actor.anim_script_kind == Some(kind))
         };
         if same {
+            if kind == scripted::ControlKind::Move {
+                arrival::notify_approach(world, id)?;
+            }
             if changed {
                 crate::script::runtime::raise(world, Value::Object(id), "movemode", vec![]);
             }

@@ -307,6 +307,36 @@ impl HudElemDisplay<'_> {
                     crate::weapon_panel::draw(cmds, &placed, elem.value, color, provenance);
                     continue;
                 }
+                if let Some(channel) = sim::flight_hmd::MATERIALS
+                    .iter()
+                    .position(|name| *name == material)
+                {
+                    let _ = self
+                        .hud_images
+                        .load(crate::images::HUD_CHROME_NAMESPACE, "white");
+                    let font_name = crate::font_overlay::HUD_SMALL_FONT;
+                    let font = catalog.font(font_name).filter(|font| {
+                        let material = asset_core::AssetRef::bare_name(&font.material);
+                        self.hud_images
+                            .load(crate::images::HUD_CHROME_NAMESPACE, material)
+                            .is_some()
+                    });
+                    if let Some(font) = font {
+                        fonts.insert(font_name.to_owned(), font);
+                    }
+                    let placed =
+                        hud_elem_placement(surface.placement(), elem, cg_time, 0.0, font_height);
+                    crate::flight_hmd::draw(
+                        cmds,
+                        &placed,
+                        channel,
+                        elem.value as u32,
+                        face_color(color),
+                        font,
+                        provenance,
+                    );
+                    continue;
+                }
                 let (material_namespace, material) = match asset_core::AssetKey::parse(material) {
                     Ok(key) if key.kind == asset_core::AssetKind::Material => {
                         (key.namespace, key.name)

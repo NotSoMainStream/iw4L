@@ -48,3 +48,11 @@ Replay reuses retained snapshot metadata; a retention gap restores the cosmetic 
 Corpse identity includes an authority spawn sequence, and corpse equipment/team appearance is captured at death.
 Cosmetic physics keeps its canonical hull and mask during recovery; incomplete collision refuses activation.
 FX pieces freeze analytic spin only after supported low motion; angular torque is not simulated.
+
+The helicopter cockpit helmet display is a head-fixed overlay. Its center sight replaces
+the cockpit reticle, while chase, remote gunner and side gun views keep their own sights.
+The three flight HUD values carry compass heading, view pitch, aircraft bank, horizontal
+ground speed, terrain clearance, climb rate and view-relative horizontal drift. Clearance
+is in feet above the surface traced beneath the aircraft hull, not sea-level altitude;
+an unavailable surface is displayed as `---`. Drift appears below 15 mph and the caution
+appears below 12 feet during descent or forward motion. The weapons panel stays separate.

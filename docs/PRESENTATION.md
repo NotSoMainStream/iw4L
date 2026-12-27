@@ -56,3 +56,10 @@ ground speed, terrain clearance, climb rate and view-relative horizontal drift. 
 is in feet above the surface traced beneath the aircraft hull, not sea-level altitude;
 an unavailable surface is displayed as `---`. Drift appears below 15 mph and the caution
 appears below 12 feet during descent or forward motion. The weapons panel stays separate.
+
+The weapons panel draws its guns and Hellfires from the loaded models: `weapon_icons.rs`
+projects the parts of the model from the side, shades them and adds an outline and a
+shadow, at the pixel size of the current surface. It does so the first time a panel needs
+an icon and again when the surface scale changes. The rocket pods are drawn in code. Tube
+counts live in `iw_sim`'s `weapon_panel.rs`, which also sets how many rockets a helicopter
+carries.

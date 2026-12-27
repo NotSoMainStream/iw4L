@@ -133,6 +133,7 @@ pub struct HudImages {
     zone_uploaded: bool,
     iwd_warmed: bool,
     vector_font: crate::vector_font::VectorFontAtlas,
+    pub(crate) drawn_icons: crate::weapon_icons::IconSheet,
 }
 
 /// Device and queue access for the native HUD texture publication.
@@ -315,6 +316,7 @@ impl HudImages {
 
     pub fn clear_zone_catalog(&mut self) {
         self.zone_rgba.clear();
+        self.drawn_icons = Default::default();
         self.zone_image_name.clear();
         self.material_images.clear();
         self.zone_states.clear();
@@ -734,6 +736,12 @@ impl HudImages {
             Err(error) => diag::warn!(Ui, "hud: {key}: {error}"),
         }
         None
+    }
+
+    pub(crate) fn publish_drawn(&mut self, name: &str, width: u32, height: u32, rgba: Vec<u8>) {
+        let key = cache_key(name);
+        self.native_images.retain(|(_, name, _, _), _| *name != key);
+        self.zone_rgba.insert(key, (width, height, Arc::new(rgba)));
     }
 
     fn zone_lookup(&self, name: &str) -> Option<(u32, u32, Arc<Vec<u8>>)> {

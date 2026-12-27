@@ -5,7 +5,7 @@ use crate::weapon_panel::{self, Gun, WeaponPanel};
 const FROM_EDGE: [f32; 2] = [-20.0, -29.0];
 const LABEL_BELOW: f32 = 3.0;
 const LABEL_SCALE: f32 = 0.9;
-const INK: [f32; 3] = [0.9, 0.42, 0.12];
+const INK: [f32; 3] = [1.0; 3];
 const LABEL_INK: [f32; 3] = [1.0, 1.0, 0.62];
 const HMD_INK: [f32; 3] = [0.76, 0.91, 0.77];
 const GROUND_RANGE: f32 = 24000.0;
@@ -252,8 +252,8 @@ pub(super) fn update(world: &mut World, client: u32, frame: &Airframe, trigger: 
     }
     let selected = usize::from(weapons.selected);
     let middles = [
-        weapon_panel::GUN_WIDTH / 2,
-        weapons.rack_start(selected) + WeaponPanel::rack_width(selected) / 2,
+        weapons.gun.width() / 2,
+        weapons.rack_start(selected) + weapons.rack_width(selected) / 2,
     ];
     let alpha = if weapons.manned { 1.0 } else { 0.0 };
     for (label, middle) in labels.into_iter().zip(middles) {

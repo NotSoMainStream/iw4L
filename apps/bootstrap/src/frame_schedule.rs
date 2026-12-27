@@ -54,6 +54,12 @@ macro_rules! hud_assets {
             compass: $s.session.session_compass.as_ref(),
             ui_images: $s.session.active_ui_images.as_ref(),
             player_data: Some($s.session.local_player_data.get()),
+            scene_models: $s.frontend.prepared_scene_models.as_ref().map(|m| m.get()),
+            projectiles: $s
+                .session
+                .prepared_model_content
+                .as_ref()
+                .map(|m| &m.get().projectiles),
         }
     };
 }

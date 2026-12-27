@@ -43,6 +43,7 @@ mod surface;
 mod targetmap;
 mod upscale2d;
 mod vector_font;
+mod weapon_icons;
 mod weapon_name;
 mod weapon_panel;
 mod weaponbar;

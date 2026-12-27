@@ -1,5 +1,5 @@
 use super::*;
-use crate::weapon_panel::{MISSILES, ROCKETS};
+use crate::weapon_panel::{APACHE_TUBES, LITTLE_BIRD_TUBES, MISSILES, PODS};
 
 const AIM_RANGE: f32 = 1000.0;
 const RETICLE: (&str, i32) = (crate::REMOTE_SIGHT, 180);
@@ -25,7 +25,7 @@ const LITTLE_BIRD: [Kind; 1] = [Kind {
     tags: ["tag_missile_left", "tag_missile_right"],
     interval_ms: 250,
     guided: false,
-    rounds: ROCKETS,
+    rounds: PODS * LITTLE_BIRD_TUBES,
     reload_ms: 500,
 }];
 
@@ -36,7 +36,7 @@ const GUNSHIP: [Kind; 2] = [
         tags: ["tag_flash_3", "tag_flash_22"],
         interval_ms: 200,
         guided: false,
-        rounds: ROCKETS,
+        rounds: PODS * APACHE_TUBES,
         reload_ms: 500,
     },
     Kind {

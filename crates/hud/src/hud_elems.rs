@@ -208,6 +208,7 @@ pub(crate) struct HudElemDisplay<'w> {
     strings: Option<&'w assets::SessionPresentation>,
     cg_clock: &'w FrameClock,
     hud_images: HudImageLoader<'w>,
+    models: crate::weapon_icons::Models<'w>,
     pass: &'w mut HudTessPass,
     sound_latch: &'w mut crate::hudelem::HudElemSoundLatch,
     ui_sound: &'w mut Vec<UiPlaySound>,
@@ -304,7 +305,15 @@ impl HudElemDisplay<'_> {
                     let placed =
                         hud_elem_placement(surface.placement(), elem, cg_time, 0.0, font_height);
                     let color = face_color(color);
-                    crate::weapon_panel::draw(cmds, &placed, elem.value, color, provenance);
+                    crate::weapon_panel::draw(
+                        cmds,
+                        &placed,
+                        elem.value,
+                        color,
+                        provenance,
+                        self.hud_images.cache,
+                        self.models,
+                    );
                     continue;
                 }
                 if let Some(channel) = sim::flight_hmd::MATERIALS
@@ -551,6 +560,10 @@ pub(crate) fn update_hud_elems(
         hud_images: HudImageLoader {
             cache: &mut hud.images,
             gpu: HudGpuAccess::from_scene(scene),
+        },
+        models: crate::weapon_icons::Models {
+            scene: assets.scene_models,
+            projectiles: assets.projectiles,
         },
         pass: &mut hud.pass,
         sound_latch: &mut hud.hudelem_sound_latch,

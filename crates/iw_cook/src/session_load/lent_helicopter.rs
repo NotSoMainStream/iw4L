@@ -18,6 +18,7 @@ struct Loan {
 struct Missile {
     weapon: &'static str,
     sounds_from: &'static str,
+    explosion_effect: &'static str,
     name: &'static str,
 }
 
@@ -92,6 +93,7 @@ const LOANS: [Loan; 3] = [
         missiles: &[Missile {
             weapon: "harrier_ffar",
             sounds_from: "remotemissile_projectile",
+            explosion_effect: "explosions/javelin_explosion",
             name: "apache_hellfire",
         }],
         own_impacts: &[],
@@ -234,6 +236,14 @@ fn trim(
     for missile in loan.missiles {
         if !weapons.rework_missile(missile.weapon, missile.sounds_from, missile.name) {
             return Err(format!("{} is missing", missile.weapon));
+        }
+        if !weapons.set_explosion_effect(missile.name, missile.explosion_effect, &assets.fx) {
+            diag::warn!(
+                World,
+                "{}: missing explosion effect {}",
+                missile.name,
+                missile.explosion_effect
+            );
         }
     }
     for weapon in loan.own_impacts {

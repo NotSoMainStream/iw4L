@@ -1,5 +1,40 @@
 use super::*;
 
+impl WeaponBuild {
+    pub fn set_explosion_effect(
+        &mut self,
+        weapon: &str,
+        effect: &str,
+        catalog: &crate::FxCatalog,
+    ) -> bool {
+        let Some(row) = self
+            .registry
+            .rows
+            .iter_mut()
+            .skip(1)
+            .find(|row| row.name.eq_ignore_ascii_case(weapon))
+        else {
+            return false;
+        };
+        let Some(namespace) = row.component_namespace(WeaponComponent::Effect) else {
+            return false;
+        };
+        if catalog.index_in(namespace, effect).is_none() {
+            return false;
+        }
+        let mut preparation = row.preparation.clone();
+        preparation.declare_native_slot(WeaponComponent::Effect, effect);
+        let edge = preparation.bind_fx(catalog, true, Some(effect));
+        if !edge.is_bound() {
+            return false;
+        }
+        row.preparation = preparation;
+        row.combat_fx.explosion = edge;
+        row.combat_fx.explosion_hint = Some(effect.to_owned());
+        true
+    }
+}
+
 impl WeaponPreparationRecipe {
     pub(in crate::weapon_catalog) fn declare_sound_hints(&mut self, sounds: &WeaponSoundAliases) {
         if self.closed_references {

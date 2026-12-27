@@ -9,6 +9,7 @@ game. Keep them this short: nobody opens a long file twice.
 | [`RUN.md`](RUN.md) | running (`make map`, `--cmds`), controls frozen until `Playing`, `force_match_start`, sync-by-default, the verb list and the traps | before your first live run |
 | [`WINDOWS.md`](WINDOWS.md) | portable `iw4l.exe`: community updates, shortcuts to compatible installations, writable `iw4l-artifacts/` | building and running on Windows |
 | [`DEPLOY.md`](DEPLOY.md) | `make release` / `publish` / `deploy`: every root `.iw4l-server` is a server, hashed `.zst`, master by SHA, GitHub pre-release | shipping a release, "why is the player on an old version" |
+| [`APACHE.md`](APACHE.md) | Apache thermal tracking and lock markers | flying the Apache from the gunner seat |
 | [`PROBE.md`](PROBE.md) | scripted mission runs without a window, their checks, the survey of every mission, before and after | checking a mission, vehicle or weapon change; reading what happened in a play session |
 | [Approved scenarios](../crates/approved_tests/README.md) | gameplay lifecycle and two clients through the dev master | repeatable end-to-end checks |
 | [`TRANSPORT.md`](TRANSPORT.md) | client/relay monotonic operation and queue budgets | configuring deadlines or diagnosing stalled transport |

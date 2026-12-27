@@ -200,6 +200,12 @@ pub(crate) fn collider_entity(
     found.map_or(Value::Undefined, Value::Object)
 }
 
+pub(crate) fn damage_cone_visible(world: &mut World, id: u64, origin: [f32; 3]) -> bool {
+    let receiver = Value::Object(id);
+    let args = [Value::Vector(origin)];
+    matches!(cone_trace(world, &receiver, &args, DAMAGE_CONE_MASK), Ok(Value::Float(amount)) if amount > 0.0)
+}
+
 fn cone_trace(
     world: &mut World,
     receiver: &Value,

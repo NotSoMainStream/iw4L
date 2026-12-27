@@ -298,6 +298,10 @@ impl SimWorld {
         );
         crate::script::host::model_state::publish(self, &mut snapshot);
         crate::script::host::targets::show_markers(self, &mut snapshot.meta.clients);
+        crate::script::host::vehicles::flight::missiles::targeting::publish(
+            self,
+            &mut snapshot.meta.clients,
+        );
         snapshot.meta.campaign_dvars =
             crate::script::host::natives::iw4::campaign_shared_dvars(self);
         snapshot

@@ -1,6 +1,8 @@
 use super::*;
 use crate::weapon_panel::{MISSILES, ROCKETS};
 
+pub(crate) mod targeting;
+
 const AIM_RANGE: f32 = 1000.0;
 const RETICLE: (&str, i32) = (crate::REMOTE_SIGHT, 180);
 const GUN_RETICLE: (&str, i32) = ("gfx/reticle/mg42_cross.tga", 64);
@@ -80,6 +82,7 @@ pub(crate) struct Racks {
     racks: [Option<Rack>; 2],
     selected: usize,
     next_shot_ms: i32,
+    tracking: Option<targeting::Marker>,
 }
 
 impl Racks {
@@ -199,6 +202,12 @@ pub(super) fn operate(
     let (Some(frame), Some(pilot)) = (airframe(world, id), pilot) else {
         return Ok(());
     };
+    if frame.gunning() {
+        let tracking = target.and_then(|point| targeting::acquire(world, pilot, point, now));
+        if let Some(frame) = airframe_mut(world, id) {
+            frame.racks.tracking = tracking;
+        }
+    }
     if let Some(target) = target {
         guide(world, pilot, target);
     }

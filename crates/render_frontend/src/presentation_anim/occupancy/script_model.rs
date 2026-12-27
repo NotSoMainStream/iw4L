@@ -84,6 +84,7 @@ fn scene_quat_from_mover_sample(sample: Option<&ScriptMoverCentitySample>) -> Op
 #[derive(Default)]
 pub(crate) struct ScriptModelPoseLocals {
     controls: pilot::Controls,
+    pilot_hands: Option<String>,
     live_assets: Vec<usize>,
     live_ids: HashSet<u32>,
     keep: Vec<bool>,
@@ -693,6 +694,15 @@ fn pose_script_models(
     let eye = cameras
         .fpv_view()
         .map(|(xf, _, _)| xf.translation().to_array());
+    if let Some((_, name)) = anim
+        .session_viewmodel
+        .0
+        .as_ref()
+        .and_then(|vm| vm.fpv.hands.key())
+        && locals.pilot_hands.as_deref() != Some(name)
+    {
+        locals.pilot_hands = Some(name.to_owned());
+    }
     let in_cockpit = locals.controls.update(net);
     let skinned_ramp = lod_skinned.args();
     for entry in owners.iter() {
@@ -863,7 +873,7 @@ fn pose_script_models(
                 ) else {
                     continue;
                 };
-                pre.set_seat(seat);
+                pre.set_seat(seat, locals.pilot_hands.as_deref());
                 let Some(gpu) =
                     gpu_skin::finish_pose(gpu_cache, &scene_models.0, &skels, &slot_dobj.dobj, pre)
                 else {
@@ -1095,6 +1105,13 @@ fn commit_script_model_draw_plan(
             continue;
         }
         let placements = plan.assets[index].gpu_surfaces.clone();
+        let pilot_bones: Vec<_> = posed
+            .gpu
+            .geometry
+            .pilot
+            .iter()
+            .map(|rig| rig.pose(&anim.script_model_pose_locals.controls))
+            .collect();
         for placement in placements {
             let part = &posed.gpu.geometry.parts[placement.source_surface];
             assert_eq!(
@@ -1105,7 +1122,9 @@ fn commit_script_model_draw_plan(
             plan.skin_jobs
                 .push(render_gpu::contracts::skinning::PackedSkinJob {
                     shape: std::sync::Arc::clone(&part.shape),
-                    bones: if let Some(seat) = posed.gpu.geometry.seat.filter(|_| part.controls) {
+                    bones: if let Some(index) = part.model.checked_sub(posed.gpu.palettes.len()) {
+                        std::sync::Arc::clone(&pilot_bones[index])
+                    } else if let Some(seat) = posed.gpu.geometry.seat.filter(|_| part.controls) {
                         anim.script_model_pose_locals
                             .controls
                             .palette(seat, &posed.gpu.palettes[part.model])

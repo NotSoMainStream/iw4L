@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct ModelKey {
+    hands: Option<String>,
     seat: Option<pilot::Seat>,
     name: String,
     lod: Option<u8>,
@@ -16,6 +17,7 @@ struct ModelKey {
 
 pub(super) struct Geometry {
     pub seat: Option<pilot::Seat>,
+    pub pilot: Vec<pilot::Rig>,
     pub id: u64,
     pub surfaces: Arc<[PosedSmodelSurface]>,
     pub authored: Arc<[Option<assets::MaterialIndex>]>,
@@ -57,9 +59,10 @@ pub(super) struct PrecomputedPose {
 }
 
 impl PrecomputedPose {
-    pub(super) fn set_seat(&mut self, seat: Option<pilot::Seat>) {
+    pub(super) fn set_seat(&mut self, seat: Option<pilot::Seat>, hands: Option<&str>) {
         if let Some(first) = self.signature.first_mut() {
             first.seat = seat;
+            first.hands = seat.and(hands).map(str::to_owned);
         }
     }
 }
@@ -106,6 +109,7 @@ pub(super) fn precompute_pose(
             }
             ModelKey {
                 seat: None,
+                hands: None,
                 name: keys.get(model).copied().unwrap_or(&skel.name).into(),
                 lod,
                 surfaces: flags,
@@ -153,11 +157,12 @@ pub(super) fn finish_pose(
     };
     for (part, surface) in geometry.parts.iter().zip(geometry.surfaces.iter()) {
         let drawn = !surface.indices.is_empty();
-        if drawn
-            && part.shape.required_bones()
-                > dobj.models.get(part.model)?.bone_count
-                    + if part.controls { pilot::BONES } else { 0 }
-        {
+        let capacity = if let Some(index) = part.model.checked_sub(skels.len()) {
+            geometry.pilot.get(index)?.len()
+        } else {
+            dobj.models.get(part.model)?.bone_count + if part.controls { pilot::BONES } else { 0 }
+        };
+        if drawn && part.shape.required_bones() > capacity {
             return None;
         }
     }
@@ -176,7 +181,33 @@ fn build_geometry(
     let mut surfaces = Vec::new();
     let mut authored = Vec::new();
     let mut parts = Vec::new();
-    for (model, (skel, key)) in skels.iter().zip(keys).enumerate() {
+    let seat = keys.first().and_then(|key| key.seat);
+    let soldier = match seat {
+        Some(seat) => pilot::Rig::select(catalog, seat, keys[0].hands.as_deref()),
+        None => Vec::new(),
+    };
+    let extra: Vec<_> = soldier
+        .iter()
+        .map(|(name, skel, _)| {
+            (
+                *skel,
+                ModelKey {
+                    hands: None,
+                    name: name.clone(),
+                    lod: Some(0),
+                    seat: None,
+                    surfaces: Vec::new(),
+                },
+            )
+        })
+        .collect();
+    for (model, (skel, key)) in skels
+        .iter()
+        .copied()
+        .zip(keys)
+        .chain(extra.iter().map(|(skel, key)| (*skel, key)))
+        .enumerate()
+    {
         let Some(lod) = key.lod else {
             continue;
         };
@@ -212,6 +243,10 @@ fn build_geometry(
                 .vertices()
                 .get(range.dest_first_vertex..range.dest_first_vertex + range.vertex_count)?;
             let mut vertices = vertices.to_vec();
+            if let Some(index) = model.checked_sub(skels.len()) {
+                let (_, _, rig) = soldier.get(index)?;
+                rig.trim(surface, &mut vertices);
+            }
             let controls = key.seat.is_some_and(|seat| {
                 pilot::fit(seat, surface, &mut vertices, skel.bones.len() as u32)
             });
@@ -247,7 +282,8 @@ fn build_geometry(
         )
         .expect("script geometry identity exhausted");
     Some(Geometry {
-        seat: keys.first().and_then(|key| key.seat),
+        seat,
+        pilot: soldier.into_iter().map(|(_, _, rig)| rig).collect(),
         id,
         surfaces: surfaces.into(),
         authored: authored.into(),

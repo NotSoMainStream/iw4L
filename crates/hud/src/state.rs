@@ -28,6 +28,8 @@ pub struct HudAssets<'a> {
     pub compass: Option<&'a assets::SessionCompass>,
     pub ui_images: Option<&'a assets::ActiveUiImages>,
     pub player_data: Option<&'a sim::LocalPlayerData>,
+    pub scene_models: Option<&'a assets::PreparedSceneModels>,
+    pub projectiles: Option<&'a assets::PreparedProjectileMeshes>,
 }
 
 #[derive(Default)]

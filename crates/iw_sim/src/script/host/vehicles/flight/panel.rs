@@ -1,17 +1,21 @@
 use super::*;
+use crate::flight_hmd::{self, Attitude, Motion, Readings};
 use crate::weapon_panel::{self, Gun, WeaponPanel};
 
 const FROM_EDGE: [f32; 2] = [-20.0, -29.0];
 const LABEL_BELOW: f32 = 3.0;
 const LABEL_SCALE: f32 = 0.9;
-const INK: [f32; 3] = [0.9, 0.42, 0.12];
+const INK: [f32; 3] = [1.0; 3];
 const LABEL_INK: [f32; 3] = [1.0, 1.0, 0.62];
+const HMD_INK: [f32; 3] = [0.76, 0.91, 0.77];
+const GROUND_RANGE: f32 = 24000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Panel {
     drawing: u64,
     labels: [Option<u64>; 2],
     shown: Option<WeaponPanel>,
+    hmd: Option<Hmd>,
 }
 
 impl Panel {
@@ -20,6 +24,137 @@ impl Panel {
             .into_iter()
             .chain(self.labels)
             .flatten()
+            .chain(self.hmd.into_iter().flat_map(|hmd| hmd.elements))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Hmd {
+    elements: [u64; 3],
+    shown: Option<[u32; 3]>,
+}
+
+impl Hmd {
+    fn open(world: &mut World, client: u32) -> Option<Self> {
+        let mut elements = Vec::new();
+        for material in flight_hmd::MATERIALS {
+            let Ok(id) = hud::centered_shader(world, client, material, 1) else {
+                for id in elements {
+                    hud::destroy(world, id);
+                }
+                return None;
+            };
+            elements.push(id);
+            for (name, value) in [
+                ("color", Value::Vector(HMD_INK)),
+                ("alpha", Value::Float(0.0)),
+                ("hidewheninmenu", Value::Int(1)),
+                ("hidewhendead", Value::Int(1)),
+            ] {
+                let _ = hud::store_field(world, id, name, &value);
+            }
+        }
+        Some(Self {
+            elements: elements.try_into().ok()?,
+            shown: None,
+        })
+    }
+}
+
+fn instruments(world: &mut World, client: u32, vehicle: u64) -> Option<[u32; 3]> {
+    let view = world.player(crate::ClientId(client))?.viewangles;
+    let velocity = Vec3::from_array(world.round_script.vehicles.get(&vehicle)?.velocity);
+    let (origin, angles) = pose(world, vehicle);
+    let north = world
+        .round_script
+        .engine
+        .worldspawn
+        .get("northyaw")
+        .and_then(|yaw| yaw.trim().parse::<f32>().ok())
+        .unwrap_or(0.0);
+    let clearance = hull(world, vehicle).ok().and_then(|(center, half)| {
+        let start = origin + rotated(center, angles);
+        let trace = sweep(
+            world,
+            start,
+            start - Vec3::Z * GROUND_RANGE,
+            [0.0; 3],
+            [0.0; 3],
+            crate::bullet_collision::MASK_PHYS_WORLD,
+            owner(world, vehicle),
+        );
+        (trace.fraction < 1.0)
+            .then(|| ((GROUND_RANGE * trace.fraction - half.z).max(0.0) / 12.0).round() as u16)
+    });
+    let speed = (velocity.with_z(0.0).length() / MPH).round() as u8;
+    let climb = (velocity.z * 5.0).round() as i16;
+    let (forward, right, _) = math_iw4::angle_vectors([0.0, view[1], 0.0]);
+    let drift = |axis: [f32; 3]| (velocity.dot(Vec3::from_array(axis)) / MPH).round() as i16;
+    let attitude = Attitude {
+        heading: (north - angles[1]).rem_euclid(360.0).round() as u16 % 360,
+        pitch: (-math_iw4::angle_subtract(view[0], 0.0)).round() as i16,
+        roll: math_iw4::angle_subtract(angles[2], 0.0).round() as i16,
+    };
+    let readings = Readings {
+        speed,
+        clearance,
+        low: clearance.is_some_and(|alt| alt < 12 && (climb < -90 || speed > 15)),
+    };
+    let motion = Motion {
+        climb,
+        forward: drift(forward),
+        right: drift(right),
+    };
+    Some([attitude.encode(), readings.encode(), motion.encode()])
+}
+
+fn update_hmd(world: &mut World, client: u32, frame: &Airframe) {
+    let Some(pilot) = world
+        .round_script
+        .players
+        .get(&client)
+        .and_then(|slot| slot.piloting.as_ref())
+    else {
+        return;
+    };
+    let Some(hmd) = pilot.panel.and_then(|panel| panel.hmd) else {
+        return;
+    };
+    let vehicle = pilot.vehicle;
+    let reticle = pilot.sights[0];
+    let readings = (frame.view == View::Cockpit)
+        .then(|| instruments(world, client, vehicle))
+        .flatten();
+    if hmd.shown == readings {
+        return;
+    }
+    if hmd.shown.is_some() != readings.is_some() {
+        let alpha = if readings.is_some() { 0.94 } else { 0.0 };
+        for id in hmd.elements {
+            let _ = hud::store_field(world, id, "alpha", &Value::Float(alpha));
+        }
+        if let Some(reticle) = reticle {
+            let shown = readings.is_none()
+                && (frame.view == View::Door || frame.view == View::Chase && !frame.door_gun());
+            let _ = missiles::show_reticle(world, reticle, shown);
+        }
+    }
+    if let Some(values) = readings {
+        for (i, (id, value)) in hmd.elements.into_iter().zip(values).enumerate() {
+            if hmd.shown.is_none_or(|before| before[i] != value) {
+                hud::draw_value(world, id, value as f32, flight_hmd::SIZE);
+            }
+        }
+    }
+    if let Some(hmd) = world
+        .round_script
+        .players
+        .get_mut(&client)
+        .and_then(|slot| slot.piloting.as_mut())
+        .and_then(|pilot| pilot.panel.as_mut())
+        .and_then(|panel| panel.hmd.as_mut())
+    {
+        hmd.shown = readings;
     }
 }
 
@@ -85,10 +220,12 @@ pub(super) fn open(world: &mut World, client: u32, frame: &Airframe) -> Option<P
         drawing,
         labels,
         shown: None,
+        hmd: Hmd::open(world, client),
     })
 }
 
 pub(super) fn update(world: &mut World, client: u32, frame: &Airframe, trigger: bool) {
+    update_hmd(world, client, frame);
     let weapons = weapons(frame, trigger);
     let Some(panel) = world
         .round_script
@@ -115,8 +252,8 @@ pub(super) fn update(world: &mut World, client: u32, frame: &Airframe, trigger: 
     }
     let selected = usize::from(weapons.selected);
     let middles = [
-        weapon_panel::GUN_WIDTH / 2,
-        weapons.rack_start(selected) + WeaponPanel::rack_width(selected) / 2,
+        weapons.gun.width() / 2,
+        weapons.rack_start(selected) + weapons.rack_width(selected) / 2,
     ];
     let alpha = if weapons.manned { 1.0 } else { 0.0 };
     for (label, middle) in labels.into_iter().zip(middles) {

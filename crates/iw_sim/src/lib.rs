@@ -1,5 +1,6 @@
 pub mod door_exit;
 pub mod door_gun;
+pub mod flight_hmd;
 pub mod weapon_panel;
 pub use weapon_iw4::WeaponCarry;
 pub mod bg;

@@ -208,6 +208,7 @@ pub(crate) struct HudElemDisplay<'w> {
     strings: Option<&'w assets::SessionPresentation>,
     cg_clock: &'w FrameClock,
     hud_images: HudImageLoader<'w>,
+    models: crate::weapon_icons::Models<'w>,
     pass: &'w mut HudTessPass,
     sound_latch: &'w mut crate::hudelem::HudElemSoundLatch,
     ui_sound: &'w mut Vec<UiPlaySound>,
@@ -304,7 +305,45 @@ impl HudElemDisplay<'_> {
                     let placed =
                         hud_elem_placement(surface.placement(), elem, cg_time, 0.0, font_height);
                     let color = face_color(color);
-                    crate::weapon_panel::draw(cmds, &placed, elem.value, color, provenance);
+                    crate::weapon_panel::draw(
+                        cmds,
+                        &placed,
+                        elem.value,
+                        color,
+                        provenance,
+                        self.hud_images.cache,
+                        self.models,
+                    );
+                    continue;
+                }
+                if let Some(channel) = sim::flight_hmd::MATERIALS
+                    .iter()
+                    .position(|name| *name == material)
+                {
+                    let _ = self
+                        .hud_images
+                        .load(crate::images::HUD_CHROME_NAMESPACE, "white");
+                    let font_name = crate::font_overlay::HUD_SMALL_FONT;
+                    let font = catalog.font(font_name).filter(|font| {
+                        let material = asset_core::AssetRef::bare_name(&font.material);
+                        self.hud_images
+                            .load(crate::images::HUD_CHROME_NAMESPACE, material)
+                            .is_some()
+                    });
+                    if let Some(font) = font {
+                        fonts.insert(font_name.to_owned(), font);
+                    }
+                    let placed =
+                        hud_elem_placement(surface.placement(), elem, cg_time, 0.0, font_height);
+                    crate::flight_hmd::draw(
+                        cmds,
+                        &placed,
+                        channel,
+                        elem.value as u32,
+                        face_color(color),
+                        font,
+                        provenance,
+                    );
                     continue;
                 }
                 let (material_namespace, material) = match asset_core::AssetKey::parse(material) {
@@ -521,6 +560,10 @@ pub(crate) fn update_hud_elems(
         hud_images: HudImageLoader {
             cache: &mut hud.images,
             gpu: HudGpuAccess::from_scene(scene),
+        },
+        models: crate::weapon_icons::Models {
+            scene: assets.scene_models,
+            projectiles: assets.projectiles,
         },
         pass: &mut hud.pass,
         sound_latch: &mut hud.hudelem_sound_latch,

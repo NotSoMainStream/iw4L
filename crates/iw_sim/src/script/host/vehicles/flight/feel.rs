@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::{Mutex, PoisonError};
 
-pub const USAGE: &str = "helifeel [littlebird | apache] [on | off | reset | <setting> <value>] — show or change how a helicopter leans and swings; without a name, the one flown last (needs cheats)";
+pub const USAGE: &str = "helifeel [littlebird | apache | blackhawk] [on | off | reset | <setting> <value>] — show or change how a helicopter leans and swings; without a name, the one flown last (needs cheats)";
 
 const NOSE_HOLD_SHARE: f32 = 0.65;
 const BANK_HOLD_SHARE: f32 = 0.95;
@@ -37,11 +37,12 @@ pub(super) struct Feel {
 pub(super) enum Craft {
     LittleBird,
     Apache,
+    BlackHawk,
 }
 
-const NAMES: [&str; 2] = ["littlebird", "apache"];
+const NAMES: [&str; 3] = ["littlebird", "apache", "blackhawk"];
 
-const DEFAULTS: [Feel; 2] = [
+const DEFAULTS: [Feel; 3] = [
     Feel {
         on: true,
         follow: 3.0,
@@ -68,10 +69,23 @@ const DEFAULTS: [Feel; 2] = [
         tilt: 0.3,
         thrust: 0.8,
     },
+    Feel {
+        on: true,
+        follow: 2.0,
+        settle: 0.7,
+        lean: 24.0,
+        nose: 13.0,
+        bank: 0.12,
+        sway: 0.7,
+        shake: 0.0,
+        trail: 90.0,
+        tilt: 0.3,
+        thrust: 0.65,
+    },
 ];
 
 struct Hangar {
-    feels: [Feel; 2],
+    feels: [Feel; 3],
     flown: usize,
 }
 

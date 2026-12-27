@@ -698,7 +698,9 @@ fn equip(world: &mut World, id: u64, model: &str) -> Result<Airframe, String> {
     frame.racks = racks;
     frame.craft = match rank {
         Some(0) => Some(feel::Craft::LittleBird),
-        _ => gunship.then_some(feel::Craft::Apache),
+        _ if gunship => Some(feel::Craft::Apache),
+        _ if door => Some(feel::Craft::BlackHawk),
+        _ => None,
     };
     Ok(*frame)
 }

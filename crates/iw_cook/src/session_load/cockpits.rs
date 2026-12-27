@@ -5,6 +5,9 @@ use asset_model::ModelSkel;
 use asset_world::{MapXModelSceneAsset, MapXModelSceneCatalog};
 use std::{collections::HashMap, io::Read, sync::Arc};
 
+mod wings;
+pub(super) use wings::arm;
+
 type Point = [f32; 3];
 type Bounds = (Point, Point);
 type Vertex = [u8; GFX_PACKED_VERTEX];

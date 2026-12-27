@@ -13,6 +13,7 @@ struct Loan {
     own_impacts: &'static [&'static str],
     sounds: &'static [&'static str],
     strings: &'static [(&'static str, &'static str)],
+    animations: &'static [&'static str],
 }
 
 struct Missile {
@@ -46,6 +47,7 @@ const LITTLE_BIRD_ARMAMENT: Loan = Loan {
         "littlebird_gatling_fire",
     ],
     strings: &[],
+    animations: &[],
 };
 
 const BLACK_HAWK: Loan = Loan {
@@ -53,7 +55,11 @@ const BLACK_HAWK: Loan = Loan {
     lender: "dcburning",
     localized: None,
     vehicle: Some("blackhawk_minigun"),
-    models: &["vehicle_blackhawk_minigun_hero"],
+    models: &[
+        "vehicle_blackhawk_minigun_hero",
+        "rope_test",
+        "rope_test_ri",
+    ],
     weapons: &["weapon_blackhawk_minigun"],
     missiles: &[],
     own_impacts: &["weapon_blackhawk_minigun"],
@@ -68,8 +74,12 @@ const BLACK_HAWK: Loan = Loan {
         "minigun_heli_gatling_spindown2",
         "minigun_heli_gatling_spindown3",
         "minigun_heli_gatling_spindown4",
+        "fastrope_start_npc",
+        "fastrope_loop_npc",
+        "fastrope_end_npc",
     ],
     strings: &[],
+    animations: &asset_core::ROPE_CLIPS,
 };
 
 const LOANS: [Loan; 3] = [
@@ -105,6 +115,7 @@ const LOANS: [Loan; 3] = [
                 "PLATFORM_UI_AC130_TOGGLE_THERMAL",
             ),
         ],
+        animations: &[],
     },
 ];
 
@@ -222,6 +233,7 @@ fn trim(
 ) -> Result<VehicleAssets, String> {
     let models: BTreeSet<_> = loan.models.iter().map(|name| (*name).to_owned()).collect();
     assets.models.retain_names(&models);
+    assets.xanims = std::mem::take(&mut assets.xanims).into_named(loan.animations);
     let mut keep = BTreeSet::new();
     for &name in loan.models {
         let Some(asset_world::MapXModelSceneAsset::Captured { skel, .. }) =

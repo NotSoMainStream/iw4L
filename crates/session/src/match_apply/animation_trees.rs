@@ -48,5 +48,36 @@ pub(super) fn prepare(
         );
         trees.insert(name, product);
     }
+    match rope_tree(xanims) {
+        Ok(tree) => {
+            trees.insert(asset_core::ROPE_TREE.to_owned(), tree);
+        }
+        Err(error) => diag::info!(Sim, "no soldiers for the Black Hawk: {error}"),
+    }
     Ok(Arc::new(trees))
+}
+
+fn rope_tree(xanims: &asset_anim::XAnimCatalog) -> Result<sim::script::ScriptAnimTree, String> {
+    let clips = asset_core::ROPE_CLIPS;
+    let tree =
+        asset_anim::compile_script_animtree(clips.join("\n").as_bytes(), clips.map(str::to_owned))
+            .map_err(|error| error.to_string())?;
+    let mut missing = None;
+    let definition = tree
+        .to_runtime_definition(|_, clip| {
+            let result = xanims.clip(asset_core::FamilyId::IW4, clip);
+            if result.is_none() {
+                missing = Some(clip.to_owned());
+            }
+            result
+        })
+        .map_err(|error| error.to_string())?;
+    if let Some(clip) = missing {
+        return Err(format!("the animation {clip} is missing"));
+    }
+    sim::script::ScriptAnimTree::new(
+        tree.nodes().iter().map(|node| node.name.clone()).collect(),
+        definition,
+        tree.nodes().iter().map(|node| node.flags).collect(),
+    )
 }

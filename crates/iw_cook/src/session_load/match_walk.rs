@@ -531,6 +531,7 @@ pub async fn load_prepared_match_with_atlas(
     let mut lent_models = Vec::new();
     let mut lent_effects = Vec::new();
     let mut lent_sounds = Vec::new();
+    let mut lent_xanims = Vec::new();
     for task in lent_helicopters {
         let Some(mut lent) = task.await else {
             continue;
@@ -550,10 +551,14 @@ pub async fn load_prepared_match_with_atlas(
         lent_models.push((lent.models, lent.materials));
         lent_effects.push((lent.fx, lent.fx_models));
         lent_sounds.push(lent.sound);
+        lent_xanims.push(lent.xanims);
         strings.absorb(lent.strings);
     }
     xanims.absorb(seed_xanims);
     xanims.absorb_local(map_xanims);
+    for lent in lent_xanims {
+        xanims.absorb_vacant(lent);
+    }
     weapons.resolve_sz_xanim_edges(&xanims);
     let eager_weapon_xanims =
         std::env::var_os("IW4L_EAGER_WEAPON_XANIMS").is_some_and(|v| v != "0" && v != "false");

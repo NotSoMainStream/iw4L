@@ -11,6 +11,7 @@ pub mod feel;
 pub(crate) mod gunner;
 pub(crate) mod missiles;
 mod panel;
+mod ropes;
 
 const CRUISE_SPEED: f32 = 110.0 * MPH;
 const BOOST_SPEED: f32 = 200.0 * MPH;
@@ -111,6 +112,7 @@ pub(crate) struct Airframe {
     racks: missiles::Racks,
     craft: Option<feel::Craft>,
     trail: Vec3,
+    crew: ropes::Crew,
 }
 
 impl Airframe {
@@ -589,6 +591,7 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
                 racks: missiles::Racks::default(),
                 craft: None,
                 trail: Vec3::ZERO,
+                crew: ropes::Crew::default(),
             }),
             ..Heli::default()
         }),
@@ -622,6 +625,11 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
         frame.racks.loaded(),
         frame.turret.is_some()
     );
+    if frame.door_gun()
+        && let Err(error) = ropes::embark(world, id)
+    {
+        diag::info!(Sim, "ropes: the cabin stays empty: {error}");
+    }
     board(world, client, id)?;
     for parked in parked(world) {
         if parked != id
@@ -643,6 +651,7 @@ fn airframe_mut(world: &mut World, id: u64) -> Option<&mut Airframe> {
 }
 
 fn remove(world: &mut World, id: u64) {
+    ropes::disembark(world, id);
     for gun in airframe(world, id)
         .into_iter()
         .flat_map(|frame| frame.guns)
@@ -852,10 +861,12 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
     let rockets = frame.is_some_and(|frame| frame.racks.loaded());
     let switchable = frame.is_some_and(|frame| frame.racks.switchable());
     if frame.is_some_and(|frame| frame.door_gun()) {
+        let soldiers = frame.is_some_and(|frame| frame.crew.aboard() > 0);
         let help: String = [
             (rockets, "Aim: missiles   "),
             (switchable, "Switch weapon: rockets or Hellfires   "),
             (true, "Melee: chase / cockpit / side gun   "),
+            (soldiers, "Frag grenade: ropes out   "),
             (true, "Use: get out from chase or cockpit"),
         ]
         .into_iter()
@@ -1109,6 +1120,8 @@ pub(super) fn seat_players(world: &mut World) {
             release(world, client, None);
         } else if pressed & SWITCH_VIEW != 0 {
             switch_view(world, client, pilot.vehicle);
+        } else if pressed & ropes::ORDER != 0 {
+            ropes::order(world, client, pilot.vehicle);
         } else if used && pilot.scope.is_some() {
             gunner::swap_polarity(world, client);
         } else if used
@@ -1246,6 +1259,13 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     let mut frame = heli.flight.ok_or("vehicle has no flight model")?;
     let mut angular = heli.angle_vel;
     let mut velocity = Vec3::from_array(heli.velocity);
+    if frame.crew.holds_still() {
+        stick = Some(Stick {
+            yaw: stick.and_then(|stick| stick.yaw).map(|_| angles[1]),
+            climb: frame.crew.lift,
+            ..Stick::default()
+        });
+    }
     let feel = feel::of(&frame);
     let seconds = players::now_ms(world) as f32 / 1000.0;
 
@@ -1356,6 +1376,13 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
         velocity: velocity.to_array(),
         notes: Vec::new(),
     })
+}
+
+pub(super) fn handle_ropes(world: &mut World, id: u64) {
+    if let Err(error) = ropes::advance(world, id) {
+        diag::warn!(Sim, "ropes: {error}");
+        ropes::disembark(world, id);
+    }
 }
 
 pub(super) fn aim_camera(world: &mut World, id: u64) {

@@ -121,6 +121,26 @@ pub(super) fn initialize_actor_tree(runtime: &mut RoundScript, id: u64) {
         runtime.actors.get_mut(&id).unwrap().tree_changed = true;
     }
 }
+pub(crate) fn clip(
+    world: &World,
+    tree: &str,
+    name: &str,
+) -> Result<Arc<xmodel_runtime::AnimClip>, String> {
+    let data = world
+        .round_script
+        .anim_trees
+        .get(tree)
+        .ok_or_else(|| format!("animation tree '{tree}' is not loaded"))?;
+    let kind = data
+        .names
+        .iter()
+        .position(|node| node == name)
+        .map(|node| &data.definition.nodes()[node].kind);
+    match kind {
+        Some(XAnimNodeKind::Leaf { clip, .. }) => Ok(clip.clone()),
+        _ => Err(format!("animation '{name}' is not in tree '{tree}'")),
+    }
+}
 fn receiver(world: &World, value: &Value) -> Result<u64, String> {
     entity_id(world, value)
 }
@@ -470,7 +490,9 @@ pub(super) fn settle_actor_trees(world: &mut World) {
 
 mod deltas;
 mod scripted;
-pub(crate) use scripted::{actor_motion_active, stop_actor_motion};
+pub(crate) use scripted::{
+    actor_motion_active, ride, seconds_left, shorten_drop, stop_actor_motion,
+};
 pub(crate) fn apply_scripted_motion(world: &mut World) -> Result<(), String> {
     scripted::apply(world)
 }

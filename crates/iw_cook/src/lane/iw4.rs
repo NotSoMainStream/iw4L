@@ -597,6 +597,7 @@ fn load_vehicles(path: &Path, image: &ZoneImage) -> Result<crate::VehicleAssets,
         impact_fx: sink.impact_fx.take_table(),
         sound,
         strings: Default::default(),
+        xanims: sink.xanims,
     })
 }
 

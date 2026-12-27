@@ -78,3 +78,23 @@ pub struct VehicleEngineSounds {
     pub ramp_up_ms: i32,
     pub ramp_down_ms: i32,
 }
+
+pub const ROPE_TREE: &str = "black_hawk_ropes";
+pub const ROPE_CLIPS: [&str; 16] = [
+    "bh_1_idle",
+    "bh_2_idle",
+    "bh_4_idle",
+    "bh_5_idle",
+    "bh_6_idle",
+    "bh_8_idle",
+    "bh_1_drop",
+    "bh_2_drop",
+    "bh_4_drop",
+    "bh_5_drop",
+    "bh_6_drop",
+    "bh_8_drop",
+    "bh_rope_idle_le",
+    "bh_rope_idle_ri",
+    "bh_rope_drop_le",
+    "bh_rope_drop_ri",
+];

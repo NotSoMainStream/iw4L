@@ -8,12 +8,14 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct ModelKey {
+    seat: Option<pilot::Seat>,
     name: String,
     lod: Option<u8>,
     surfaces: Vec<u8>,
 }
 
 pub(super) struct Geometry {
+    pub seat: Option<pilot::Seat>,
     pub id: u64,
     pub surfaces: Arc<[PosedSmodelSurface]>,
     pub authored: Arc<[Option<assets::MaterialIndex>]>,
@@ -21,6 +23,7 @@ pub(super) struct Geometry {
 }
 
 pub(super) struct Surface {
+    pub controls: bool,
     pub model: usize,
     pub shape: Arc<PackedSkinShape>,
     pub ranges: Arc<[SkinVertexRange]>,
@@ -51,6 +54,14 @@ pub(super) struct PrecomputedPose {
     signature: Vec<ModelKey>,
     palettes: Vec<Arc<[[[f32; 4]; 4]]>>,
     gaze_pose: Option<xmodel_runtime::ActorGazePose>,
+}
+
+impl PrecomputedPose {
+    pub(super) fn set_seat(&mut self, seat: Option<pilot::Seat>) {
+        if let Some(first) = self.signature.first_mut() {
+            first.seat = seat;
+        }
+    }
 }
 
 pub(super) fn precompute_pose(
@@ -94,6 +105,7 @@ pub(super) fn precompute_pose(
                 }
             }
             ModelKey {
+                seat: None,
                 name: keys.get(model).copied().unwrap_or(&skel.name).into(),
                 lod,
                 surfaces: flags,
@@ -141,7 +153,11 @@ pub(super) fn finish_pose(
     };
     for (part, surface) in geometry.parts.iter().zip(geometry.surfaces.iter()) {
         let drawn = !surface.indices.is_empty();
-        if drawn && part.shape.required_bones() > dobj.models.get(part.model)?.bone_count {
+        if drawn
+            && part.shape.required_bones()
+                > dobj.models.get(part.model)?.bone_count
+                    + if part.controls { pilot::BONES } else { 0 }
+        {
             return None;
         }
     }
@@ -172,7 +188,7 @@ fn build_geometry(
         }
         let visible = |surface: usize| key.surfaces.get(surface).is_none_or(|flags| flags & 1 != 0);
         let first_surface = skel.surfaces_for_lod(lod).start;
-        let posed = script_model_surfaces(skel, lod, |local| visible(first_surface + local))?;
+        let mut posed = script_model_surfaces(skel, lod, |local| visible(first_surface + local))?;
         let mut layout = build_skin_layout(skel, lod, |_| true)?;
         // The legacy whole-mesh form has one implicit surface.
         if layout.surfaces.is_empty() && !skel.positions.is_empty() {
@@ -187,7 +203,7 @@ fn build_geometry(
             });
         }
         let shape = packed_skin_shape(skel, lod, &layout, |_| false);
-        for surface in &posed {
+        for surface in &mut posed {
             let range = layout
                 .surfaces
                 .iter()
@@ -195,18 +211,23 @@ fn build_geometry(
             let vertices = shape
                 .vertices()
                 .get(range.dest_first_vertex..range.dest_first_vertex + range.vertex_count)?;
-            let shape = PackedSkinShape::new(vertices.to_vec());
+            let mut vertices = vertices.to_vec();
+            let controls = key.seat.is_some_and(|seat| {
+                pilot::fit(seat, surface, &mut vertices, skel.bones.len() as u32)
+            });
+            let shape = PackedSkinShape::new(vertices);
             let rigid = key
                 .surfaces
                 .get(surface.surface_index)
                 .is_some_and(|flags| flags & 2 != 0);
             parts.push(Surface {
+                controls,
                 model,
                 shape,
                 ranges: vec![SkinVertexRange {
                     start: 0,
-                    count: range.vertex_count as u32,
-                    rigid,
+                    count: surface.vert_n as u32,
+                    rigid: rigid && !controls,
                 }]
                 .into(),
             });
@@ -226,6 +247,7 @@ fn build_geometry(
         )
         .expect("script geometry identity exhausted");
     Some(Geometry {
+        seat: keys.first().and_then(|key| key.seat),
         id,
         surfaces: surfaces.into(),
         authored: authored.into(),

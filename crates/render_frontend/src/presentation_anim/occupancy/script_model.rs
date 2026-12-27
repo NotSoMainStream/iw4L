@@ -2,6 +2,7 @@ use crate::scene::camera_state::SceneVisibility;
 use frame::pose::LocalPose;
 mod gaze;
 pub(crate) mod gpu_skin;
+mod pilot;
 use std::collections::{HashMap, HashSet};
 
 use glam::prelude::*;
@@ -82,6 +83,7 @@ fn scene_quat_from_mover_sample(sample: Option<&ScriptMoverCentitySample>) -> Op
 
 #[derive(Default)]
 pub(crate) struct ScriptModelPoseLocals {
+    controls: pilot::Controls,
     live_assets: Vec<usize>,
     live_ids: HashSet<u32>,
     keep: Vec<bool>,
@@ -151,9 +153,12 @@ impl ScriptModelPoseProduct {
         gpu: Option<&gpu_skin::Pose>,
     ) -> Option<usize> {
         self.assets.iter().position(|asset| {
-            gpu.map_or(asset.gpu.gaze_pose.is_none(), |gpu| {
-                asset.gpu.geometry.id == gpu.geometry.id && asset.gpu.gaze_pose == gpu.gaze_pose
-            }) && asset.camera_lods == camera_lods
+            gpu.map_or(
+                asset.gpu.geometry.seat.is_none() && asset.gpu.gaze_pose.is_none(),
+                |gpu| {
+                    asset.gpu.geometry.id == gpu.geometry.id && asset.gpu.gaze_pose == gpu.gaze_pose
+                },
+            ) && asset.camera_lods == camera_lods
                 && &asset.key == key
                 && &asset.dobj_state == dobj_state
         })
@@ -166,9 +171,11 @@ impl ScriptModelPoseProduct {
         dobj_state: &xmodel_runtime::DObjSemanticState,
         camera_lods: &[Option<u8>],
         skin_entries: &[dpvs_iw4::SceneEntSkinEntry],
+        seat: Option<pilot::Seat>,
     ) -> bool {
         self.assets.get(index).is_some_and(|asset| {
-            asset.gpu.gaze_pose.is_none()
+            asset.gpu.geometry.seat == seat
+                && asset.gpu.gaze_pose.is_none()
                 && asset.camera_lods == camera_lods
                 && asset.skin_entries.as_slice() == skin_entries
                 && &asset.key == key
@@ -182,9 +189,11 @@ impl ScriptModelPoseProduct {
         dobj_state: &xmodel_runtime::DObjSemanticState,
         camera_lods: &[Option<u8>],
         skin_entries: &[dpvs_iw4::SceneEntSkinEntry],
+        seat: Option<pilot::Seat>,
     ) -> Option<usize> {
         self.assets.iter().position(|asset| {
-            asset.gpu.gaze_pose.is_none()
+            asset.gpu.geometry.seat == seat
+                && asset.gpu.gaze_pose.is_none()
                 && asset.camera_lods == camera_lods
                 && asset.skin_entries.as_slice() == skin_entries
                 && &asset.key == key
@@ -684,6 +693,7 @@ fn pose_script_models(
     let eye = cameras
         .fpv_view()
         .map(|(xf, _, _)| xf.translation().to_array());
+    let in_cockpit = locals.controls.update(net);
     let skinned_ramp = lod_skinned.args();
     for entry in owners.iter() {
         let entity = entry.id;
@@ -800,6 +810,9 @@ fn pose_script_models(
                 .gaze
                 .as_ref()
                 .and_then(|gaze| gaze.pose.as_ref().zip(gaze.bones.as_deref()));
+            let seat = eye
+                .filter(|_| in_cockpit)
+                .and_then(|eye| pilot::seat(&owner.current_model.0, transform, eye));
             let hint = slot_dobj.last_asset_index;
             let index = if gaze.is_none()
                 && let Some(idx) = hint.filter(|&idx| {
@@ -809,6 +822,7 @@ fn pose_script_models(
                         &owner.dobj_state,
                         &camera_lods,
                         skin_entries,
+                        seat,
                     )
                 }) {
                 idx
@@ -818,6 +832,7 @@ fn pose_script_models(
                     &owner.dobj_state,
                     &camera_lods,
                     skin_entries,
+                    seat,
                 )
             {
                 index
@@ -837,7 +852,7 @@ fn pose_script_models(
                     .iter()
                     .map(|model| model.model.as_str())
                     .collect();
-                let Some(pre) = gpu_skin::precompute_pose(
+                let Some(mut pre) = gpu_skin::precompute_pose(
                     &skels,
                     &keys,
                     &slot_dobj.dobj,
@@ -848,6 +863,7 @@ fn pose_script_models(
                 ) else {
                     continue;
                 };
+                pre.set_seat(seat);
                 let Some(gpu) =
                     gpu_skin::finish_pose(gpu_cache, &scene_models.0, &skels, &slot_dobj.dobj, pre)
                 else {
@@ -1089,7 +1105,13 @@ fn commit_script_model_draw_plan(
             plan.skin_jobs
                 .push(render_gpu::contracts::skinning::PackedSkinJob {
                     shape: std::sync::Arc::clone(&part.shape),
-                    bones: std::sync::Arc::clone(&posed.gpu.palettes[part.model]),
+                    bones: if let Some(seat) = posed.gpu.geometry.seat.filter(|_| part.controls) {
+                        anim.script_model_pose_locals
+                            .controls
+                            .palette(seat, &posed.gpu.palettes[part.model])
+                    } else {
+                        std::sync::Arc::clone(&posed.gpu.palettes[part.model])
+                    },
                     ranges: std::sync::Arc::clone(&part.ranges),
                     destination: placement.first_vertex,
                     offset: [0.0; 3],

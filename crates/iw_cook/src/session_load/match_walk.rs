@@ -603,12 +603,14 @@ pub async fn load_prepared_match_with_atlas(
         world.map_xmodel_scene_assets.absorb_captured(models);
     }
     if multiplayer.is_none() {
-        for models in common_scene_models
+        let mut scenes: Vec<_> = common_scene_models
             .iter_mut()
             .chain([&mut world.map_xmodel_scene_assets])
-        {
+            .collect();
+        for models in &mut scenes {
             super::cockpits::fit(models, &mut global);
         }
+        super::cockpits::arm(&mut scenes, &mut global);
     }
     let atlas_worlds = match atlas_worlds::absorb_atlas_worlds(
         &mut world,

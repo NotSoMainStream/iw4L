@@ -122,6 +122,10 @@ impl Airframe {
         self.turret.is_some_and(|gun| gun.door)
     }
 
+    fn aims_outside(&self) -> bool {
+        !self.door_gun() || self.racks.loaded()
+    }
+
     fn gunning(&self) -> bool {
         self.view == View::Gunner
     }
@@ -686,8 +690,15 @@ fn equip(world: &mut World, id: u64, model: &str) -> Result<Airframe, String> {
             .inspect_err(|error| diag::warn!(Sim, "littlebird: no gun on {tag}: {error}"))
             .ok()
     });
-    let racks = if (gunship && turret.is_some()) || guns.iter().any(Option::is_some) {
-        missiles::load(world, id, gunship)
+    let racks = if turret.is_some() || guns.iter().any(Option::is_some) {
+        let kinds: &'static [missiles::Kind] = if gunship {
+            &missiles::GUNSHIP
+        } else if door {
+            &missiles::BLACK_HAWK
+        } else {
+            &missiles::LITTLE_BIRD
+        };
+        missiles::load(world, id, kinds)
     } else {
         missiles::Racks::default()
     };
@@ -841,11 +852,16 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
     let rockets = frame.is_some_and(|frame| frame.racks.loaded());
     let switchable = frame.is_some_and(|frame| frame.racks.switchable());
     if frame.is_some_and(|frame| frame.door_gun()) {
-        tell(
-            world,
-            client,
-            "V cycles chase / cockpit / side gun. Use exits from chase or cockpit.",
-        );
+        let help: String = [
+            (rockets, "Aim: missiles   "),
+            (switchable, "Switch weapon: rockets or Hellfires   "),
+            (true, "Melee: chase / cockpit / side gun   "),
+            (true, "Use: get out from chase or cockpit"),
+        ]
+        .into_iter()
+        .filter_map(|(shown, text)| shown.then_some(text))
+        .collect();
+        tell(world, client, &help);
         return Ok(());
     }
     let gunner = frame.is_some_and(|frame| frame.turret.is_some());
@@ -886,12 +902,15 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
                 [0.0, yaw, 0.0]
             },
         );
-        if let Some(reticle) = world.round_script.players[&client]
+        let outside = airframe(world, vehicle).is_some_and(|frame| frame.aims_outside());
+        let sights = world.round_script.players[&client]
             .piloting
             .as_ref()
-            .and_then(|pilot| pilot.sights[0])
-        {
-            let _ = missiles::show_reticle(world, reticle, entering);
+            .map_or([None; 2], |pilot| pilot.sights);
+        for (sight, shown) in sights.into_iter().zip([entering || outside, !entering]) {
+            if let Some(sight) = sight {
+                let _ = missiles::show_reticle(world, sight, shown);
+            }
         }
         if entering {
             tell(
@@ -1444,10 +1463,10 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
     let target = client
         .and_then(|client| gunner_input(world, id, client))
         .map(|(point, _)| Vec3::from_array(point));
-    let held = if frame.door_gun() && frame.view != View::Door {
-        0
-    } else {
-        held
+    let (held, launching) = match (frame.door_gun(), frame.view) {
+        (true, View::Door) => (held, false),
+        (true, _) => (0, held & FIRE_ROCKETS != 0),
+        _ => (held, held & FIRE_ROCKETS != 0),
     };
     let trigger = held & FIRE_GUNS != 0;
     gunner::turn_barrels(world, id, held & (FIRE_GUNS | SPIN_BARRELS) != 0)?;
@@ -1477,7 +1496,7 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
         let sound = if trigger { GUN_SPIN_UP } else { GUN_SPIN_DOWN };
         audio::waits::play(world, &Value::Object(id), &[Value::string(sound)], false)?;
     }
-    missiles::operate(world, id, pilot, target, held & FIRE_ROCKETS != 0)?;
+    missiles::operate(world, id, pilot, target, launching)?;
     if let (Some(client), Some(frame)) = (client, airframe(world, id)) {
         panel::update(world, client, &frame, trigger);
     }

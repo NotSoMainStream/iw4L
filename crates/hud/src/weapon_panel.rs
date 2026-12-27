@@ -170,7 +170,7 @@ pub(crate) fn draw(
     for (rack, left) in panel.racks.into_iter().enumerate() {
         let Some(left) = left else { continue };
         let start = panel.rack_start(rack) as f32;
-        let selected = usize::from(panel.selected) == rack;
+        let selected = usize::from(panel.selected) == rack && panel.racks_manned();
         if rack == 0 {
             pen.pods(panel.gun, start, left, selected);
         } else {

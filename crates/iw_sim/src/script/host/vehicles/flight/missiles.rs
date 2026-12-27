@@ -8,11 +8,17 @@ const RETICLE: (&str, i32) = (crate::REMOTE_SIGHT, 180);
 const GUN_RETICLE: (&str, i32) = ("gfx/reticle/mg42_cross.tga", 64);
 const LABEL_DROP: f32 = 76.0;
 
+#[derive(Clone, Copy, Debug)]
+enum Launchers {
+    Tags([&'static str; 2]),
+    Wings(Vec3),
+}
+
 #[derive(Debug)]
-struct Kind {
+pub(super) struct Kind {
     weapons: &'static [&'static str],
     label: &'static str,
-    tags: [&'static str; 2],
+    launchers: Launchers,
     interval_ms: i32,
     guided: bool,
     rounds: u8,
@@ -21,21 +27,21 @@ struct Kind {
 
 const RELOAD_PAUSE_MS: i32 = 1200;
 
-const LITTLE_BIRD: [Kind; 1] = [Kind {
+pub(super) const LITTLE_BIRD: [Kind; 1] = [Kind {
     weapons: &["littlebird_ffar"],
     label: "Rockets",
-    tags: ["tag_missile_left", "tag_missile_right"],
+    launchers: Launchers::Tags(["tag_missile_left", "tag_missile_right"]),
     interval_ms: 250,
     guided: false,
     rounds: PODS * LITTLE_BIRD_TUBES,
     reload_ms: 500,
 }];
 
-const GUNSHIP: [Kind; 2] = [
+pub(super) const GUNSHIP: [Kind; 2] = [
     Kind {
         weapons: &["cobra_ffar_mp"],
         label: "Rockets",
-        tags: ["tag_flash_3", "tag_flash_22"],
+        launchers: Launchers::Tags(["tag_flash_3", "tag_flash_22"]),
         interval_ms: 200,
         guided: false,
         rounds: PODS * APACHE_TUBES,
@@ -44,13 +50,47 @@ const GUNSHIP: [Kind; 2] = [
     Kind {
         weapons: &["apache_hellfire", "harrier_ffar_mp"],
         label: "Hellfire: laser guided",
-        tags: ["tag_flash_2", "tag_flash_11"],
+        launchers: Launchers::Tags(["tag_flash_2", "tag_flash_11"]),
         interval_ms: 1000,
         guided: true,
         rounds: MISSILES,
         reload_ms: 1000,
     },
 ];
+
+pub(super) const BLACK_HAWK: [Kind; 2] = {
+    let [rockets, hellfires] = GUNSHIP;
+    [
+        Kind {
+            launchers: Launchers::Wings(Vec3::new(74.0, 80.0, -88.0)),
+            ..rockets
+        },
+        Kind {
+            launchers: Launchers::Wings(Vec3::new(72.0, 110.0, -87.0)),
+            ..hellfires
+        },
+    ]
+};
+
+impl Kind {
+    fn launcher(
+        &self,
+        world: &mut World,
+        id: u64,
+        side: usize,
+    ) -> Option<(Option<&'static str>, [f32; 3])> {
+        match self.launchers {
+            Launchers::Tags(tags) => {
+                presence::tag_world(world, id, tags[side]).map(|(from, _)| (Some(tags[side]), from))
+            }
+            Launchers::Wings(at) => {
+                let (origin, angles) = pose(world, id);
+                let at = at.with_y([at.y, -at.y][side]);
+                Some((None, (origin + rotated(at, angles)).to_array()))
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Rack {
@@ -107,15 +147,14 @@ impl Racks {
     }
 }
 
-pub(super) fn load(world: &mut World, id: u64, gunship: bool) -> Racks {
-    let kinds: &'static [Kind] = if gunship { &GUNSHIP } else { &LITTLE_BIRD };
+pub(super) fn load(world: &mut World, id: u64, kinds: &'static [Kind]) -> Racks {
     let mut racks = kinds.iter().filter_map(|kind| {
         let weapon = kind
             .weapons
             .iter()
             .find_map(|name| crate::script_player::weapon_named(world, name).ok())?;
         world.missile_launch_facts(weapon)?;
-        presence::tag_world(world, id, kind.tags[0])?;
+        kind.launcher(world, id, 0)?;
         Some(Rack {
             weapon,
             kind,
@@ -133,19 +172,17 @@ pub(super) fn sights(world: &mut World, client: u32, frame: &Airframe) -> [Optio
     if !frame.armed() {
         return [None; 2];
     }
-    if frame.door_gun() {
-        let sight = hud::centered_shader(world, client, GUN_RETICLE.0, GUN_RETICLE.1).ok();
-        if let Some(sight) = sight {
-            let _ = show_reticle(world, sight, false);
-        }
-        return [sight, None];
+    let turret = frame.turret.is_some();
+    let (material, size) = if turret && !frame.door_gun() {
+        RETICLE
+    } else {
+        GUN_RETICLE
+    };
+    let sight = hud::centered_shader(world, client, material, size).ok();
+    if let Some(sight) = sight.filter(|_| !frame.aims_outside()) {
+        let _ = show_reticle(world, sight, false);
     }
-    let gunship = frame.turret.is_some();
-    let (material, size) = if gunship { RETICLE } else { GUN_RETICLE };
-    [
-        hud::centered_shader(world, client, material, size).ok(),
-        gunship.then(|| label(world, client, frame)).flatten(),
-    ]
+    [sight, turret.then(|| label(world, client, frame)).flatten()]
 }
 
 fn label(world: &mut World, client: u32, frame: &Airframe) -> Option<u64> {
@@ -169,7 +206,9 @@ pub(crate) fn switch(world: &mut World, client: u32) {
     else {
         return;
     };
-    let Some(frame) = airframe_mut(world, vehicle).filter(|frame| frame.racks.switchable()) else {
+    let Some(frame) = airframe_mut(world, vehicle)
+        .filter(|frame| frame.racks.switchable() && frame.view != View::Door)
+    else {
         return;
     };
     frame.racks.selected ^= 1;
@@ -226,8 +265,9 @@ pub(super) fn operate(
             rack.spend(now);
         }
     }
-    let tag = kind.tags[usize::from(left) % kind.tags.len()];
-    let (from, _) = presence::tag_world(world, id, tag).ok_or("helicopter has no missile racks")?;
+    let (tag, from) = kind
+        .launcher(world, id, usize::from(left % 2))
+        .ok_or("helicopter has no missile racks")?;
     let aim = bore(from, target, pose(world, id).1);
     let end = Vec3::from_array(from) + aim * AIM_RANGE;
     let speed = Vec3::from_array(world.round_script.vehicles[&id].velocity).dot(aim);
@@ -239,7 +279,10 @@ pub(super) fn operate(
         direction: aim.to_array(),
         ..Default::default()
     };
-    turrets::announce_shot(world, id, tag, shot, None);
+    match tag {
+        Some(tag) => turrets::announce_shot(world, id, tag, shot, None),
+        None => turrets::announce_shot_in_place(world, id, shot),
+    }
     if kind.guided
         && let Some(lased) = lased(world, pilot)
     {

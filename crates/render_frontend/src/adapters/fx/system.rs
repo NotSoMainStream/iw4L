@@ -1493,6 +1493,26 @@ fn drain_weapon_fire_fx(
             fx.presented_fire_fx.execute(
                 FireFxRequest::event(&fire.event, FireFxOccurrence::Muzzle, msec),
                 || {
+                    if payload.simulation_flags & sim::FLASH_AT_ORIGIN != 0 {
+                        let played = try_play_weapon_fx_at_origin(
+                            &mut fx.host_fx_system.0,
+                            &catalog.0,
+                            &mut fx.prepared_elem_infos.0,
+                            muzzle_name,
+                            fx_iw4::FxOrientation {
+                                origin: payload.origin,
+                                axis: math_iw4::angles_to_axis(math_iw4::vect_to_angles(
+                                    payload.direction,
+                                )),
+                            },
+                            as_fx_scene(&fx_world),
+                        );
+                        return if played {
+                            FireFxOutcome::Created(1)
+                        } else {
+                            FireFxOutcome::DependencyRefused("weapon_fx_catalog")
+                        };
+                    }
                     present_weapon_fx_bolted(
                         &mut fx.host_fx_system.0,
                         &catalog.0,

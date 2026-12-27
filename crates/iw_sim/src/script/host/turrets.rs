@@ -816,8 +816,23 @@ pub(super) fn announce_shot(
     shot: Shot,
     flash_hidden_from: Option<ClientId>,
 ) {
-    let number = world.round_script.entities[&object].number;
     let flash = super::presence::tag_bone(world, object, tag).unwrap_or(NO_FLASH);
+    announce(world, object, flash, 0, shot, flash_hidden_from);
+}
+
+pub(super) fn announce_shot_in_place(world: &mut World, object: u64, shot: Shot) {
+    announce(world, object, NO_FLASH, crate::FLASH_AT_ORIGIN, shot, None);
+}
+
+fn announce(
+    world: &mut World,
+    object: u64,
+    flash: i32,
+    placed: u8,
+    shot: Shot,
+    flash_hidden_from: Option<ClientId>,
+) {
+    let number = world.round_script.entities[&object].number;
     let tick = world.step_request.as_ref().expect("step_request").tick;
     let mut announce = |audience, simulation_flags| {
         world.push_entity_event(
@@ -832,7 +847,7 @@ pub(super) fn announce_shot(
                 correlation: shot.id,
                 origin: shot.origin,
                 direction: shot.direction,
-                simulation_flags,
+                simulation_flags: simulation_flags | placed,
                 ..Default::default()
             },
         );

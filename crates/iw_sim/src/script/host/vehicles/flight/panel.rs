@@ -135,7 +135,7 @@ fn update_hmd(world: &mut World, client: u32, frame: &Airframe) {
         }
         if let Some(reticle) = reticle {
             let shown = readings.is_none()
-                && (frame.view == View::Door || frame.view == View::Chase && !frame.door_gun());
+                && (frame.view == View::Door || frame.view == View::Chase && frame.aims_outside());
             let _ = missiles::show_reticle(world, reticle, shown);
         }
     }
@@ -255,11 +255,12 @@ pub(super) fn update(world: &mut World, client: u32, frame: &Airframe, trigger: 
         weapons.gun.width() / 2,
         weapons.rack_start(selected) + weapons.rack_width(selected) / 2,
     ];
-    let alpha = if weapons.manned { 1.0 } else { 0.0 };
-    for (label, middle) in labels.into_iter().zip(middles) {
+    let usable = [weapons.manned, weapons.racks_manned()];
+    for ((label, middle), usable) in labels.into_iter().zip(middles).zip(usable) {
         let Some(label) = label else { continue };
         let x = FROM_EDGE[0] - (weapons.width() - middle) as f32;
         let _ = hud::store_field(world, label, "x", &Value::Float(x));
+        let alpha = if usable { 1.0 } else { 0.0 };
         let _ = hud::store_field(world, label, "alpha", &Value::Float(alpha));
     }
 }

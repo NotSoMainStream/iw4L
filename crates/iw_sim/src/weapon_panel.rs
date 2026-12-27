@@ -80,6 +80,10 @@ impl WeaponPanel {
         }
     }
 
+    pub fn racks_manned(self) -> bool {
+        self.gun != Gun::Side || !self.manned
+    }
+
     pub fn rack_width(self, rack: usize) -> i32 {
         if rack == 0 {
             i32::from(PODS) * self.gun.pod_width() + POD_GAP

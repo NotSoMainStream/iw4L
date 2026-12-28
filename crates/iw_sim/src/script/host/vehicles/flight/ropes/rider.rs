@@ -13,7 +13,9 @@ const REACH_ROPE: f32 = 1.0;
 const HANDS_SHOWN: [f32; 2] = [ROPE_REACH, 0.22];
 const GRIP: [f32; 2] = [ROPE_REACH, 0.32];
 const GRIP_EASE: f32 = 0.5;
-const GRIP_BACK: f32 = 4.0;
+const TURN_START: f32 = ROPE_SLIDE - 0.4;
+const TURN_END: f32 = 0.5;
+const ROPE_DISTANCE: f32 = 11.0;
 const GRIP_PITCH: f32 = 12.0;
 const PALMS: [&str; 6] = [
     "j_mid_ri_1",
@@ -160,7 +162,8 @@ impl Rider {
         }
         let left = animations::seconds_left(world, slide.arms, ROPE_TREE, CLIP)?;
         let grip = ease((GRIP[0] - left) / GRIP_EASE) * ease((left - GRIP[1]) / GRIP_EASE);
-        if let Some(rope) = rope.and_then(|rope| rope_at(world, rope, hands.z)) {
+        let anchor = rope.and_then(|rope| rope_at(world, rope, hands.z));
+        if let Some(rope) = anchor {
             slide.aside += (rope - hands).with_z(0.0);
         }
         slide.aside *= grip;
@@ -185,21 +188,20 @@ impl Rider {
         }
         let share = ease((LEAVE_SEAT - left) / REACH_ROPE);
         let mut facing = math_iw4::axis_to_angles(axis);
-        let ahead = (hands - eye).with_z(0.0).normalize_or_zero();
-        let toward = ahead.y.atan2(ahead.x).to_degrees();
+        let turn = ease((TURN_START - left) / (TURN_START - TURN_END));
         facing[0] = math_iw4::angle_subtract(facing[0], 0.0);
         facing[0] += (GRIP_PITCH - facing[0]) * grip;
-        facing[1] += math_iw4::angle_subtract(toward, facing[1]) * grip;
         let catch = pulse(left, ROPE_SLIDE - 0.19, 0.19);
         let brake = pulse(left, 1.03, 0.48);
         let brace = pulse(left, 0.53, 0.32);
         let sway = (left * 4.3).sin() * grip;
         facing[0] += 3.0 * catch + 4.0 * brake + 5.0 * brace;
         facing[2] += 1.4 * sway - 2.0 * catch + 1.1 * brake;
-        let facing: [f32; 3] = std::array::from_fn(|i| {
+        let blend = |i: usize| {
             let seat = slide.seat.angles[i];
             seat + math_iw4::angle_subtract(facing[i], seat) * share
-        });
+        };
+        let facing = [blend(0), slide.seat.angles[1] + 360.0 * turn, blend(2)];
         let id = crate::ClientId(self.client);
         let view = world
             .player(id)
@@ -229,7 +231,10 @@ impl Rider {
             world.set_origin(id, slide.spot.to_array());
         }
         let landed = ease(1.0 - left / TOUCH_DOWN);
-        let eye = (eye - ahead * GRIP_BACK * grip).lerp(slide.spot + Vec3::Z * EYE_HEIGHT, landed);
+        let (sin, cos) = facing[1].to_radians().sin_cos();
+        let ahead = Vec3::new(cos, sin, 0.0);
+        let at_rope = anchor.unwrap_or(slide.spot).with_z(eye.z) - ahead * ROPE_DISTANCE;
+        let eye = at_rope.lerp(slide.spot + Vec3::Z * EYE_HEIGHT, landed);
         let eye = if left <= LEAVE_SEAT - REACH_ROPE {
             let top = *slide.door_height.get_or_insert(eye.z);
             eye.with_z(top + (slide.spot.z + EYE_HEIGHT - top) * rope_travel(left))

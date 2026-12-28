@@ -1,0 +1,189 @@
+use super::*;
+use crate::script::host::entity_damage::ObjectHit;
+use entity_iw4::EntityEventKind;
+use feel::Craft;
+
+#[derive(Clone, Copy, Debug)]
+struct Protection {
+    health: i32,
+    bullets: f32,
+}
+const LITTLE_BIRD: Protection = Protection {
+    health: 1500,
+    bullets: 0.3,
+};
+const APACHE: Protection = Protection {
+    health: 1500,
+    bullets: 0.3,
+};
+const HAWK: Protection = Protection {
+    health: 1500,
+    bullets: 0.3,
+};
+const WHITE: &str = "smoke/smoke_trail_white_heli";
+const BLACK: &str = "smoke/smoke_trail_black_heli";
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Armor {
+    protection: Protection,
+    health: f32,
+    tag: &'static str,
+    next_puff: i64,
+    smoke: Option<&'static str>,
+}
+
+pub(super) fn install(world: &mut World, id: u64, craft: Option<Craft>) -> Option<Armor> {
+    if world.round_script.profile != asset_core::RuntimeProfile::Multiplayer
+        || world.gsc_realm() != Some(asset_core::FamilyId::IW4)
+    {
+        return None;
+    }
+    let (protection, tag) = match craft? {
+        Craft::LittleBird => (LITTLE_BIRD, "tag_engine"),
+        Craft::Apache => (APACHE, "tag_engine_left"),
+        Craft::BlackHawk => (HAWK, "tag_engine_left"),
+    };
+    world
+        .round_script
+        .set_object_field(id, "health", Value::Int(protection.health));
+    Some(Armor {
+        protection,
+        health: protection.health as f32,
+        tag,
+        next_puff: 0,
+        smoke: None,
+    })
+}
+
+pub(super) fn shield(world: &mut World, id: u64, client: Option<crate::ClientId>) {
+    if let Some(model) = world
+        .round_script
+        .entities
+        .get(&id)
+        .and_then(|e| e.presence)
+        && world
+            .collision_owner(model)
+            .is_some_and(|row| row.protected_client != client)
+        && let Some(row) = world.collision_owner_mut(model)
+    {
+        row.protected_client = client;
+    }
+}
+
+pub(super) fn update(world: &mut World, id: u64) {
+    if airframe(world, id).is_none_or(|f| f.armor.is_none()) {
+        return;
+    }
+    shield(world, id, pilot_of(world, id).map(crate::ClientId));
+    let now = players::now_ms(world);
+    let Some(armor) = airframe_mut(world, id).and_then(|frame| frame.armor.as_mut()) else {
+        return;
+    };
+    let Some(name) = armor.smoke else {
+        return;
+    };
+    if now < armor.next_puff {
+        return;
+    }
+    armor.next_puff = now + 100;
+    let tag = armor.tag;
+    let origin = presence::tag_world(world, id, tag)
+        .map_or_else(|| pose(world, id).0.to_array(), |(at, _)| at);
+    puff(world, origin, name);
+}
+
+fn puff(world: &mut World, origin: [f32; 3], name: &str) {
+    let tick = world.step_request.as_ref().expect("step_request").tick;
+    let index = world.effect_name_index(name);
+    world.push_entity_event(
+        tick,
+        crate::EventAudience::All,
+        EntityEventKind::PLAY_FX,
+        crate::EntityEventPayload {
+            number: i32::from(clipmap_iw4::trace::ENTITYNUM_WORLD),
+            event_parm: i32::from(index),
+            origin,
+            direction: [0., 0., 1.],
+            ..Default::default()
+        },
+    );
+}
+
+fn protected(world: &mut World, id: u64, attacker: &Value) -> bool {
+    let pilot = pilot_of(world, id);
+    if pilot.is_some_and(|p| crate::script_player::god_mode(world, crate::ClientId(p))) {
+        return true;
+    }
+    let Some(owner) = pilot.or(world.round_script.vehicles[&id].owner) else {
+        return false;
+    };
+    let source = world.round_script.player_client_of(attacker).or_else(|| {
+        let Value::Object(object) = attacker else {
+            return None;
+        };
+        let owner = world.round_script.object_field(*object, "owner");
+        world.round_script.player_client_of(&owner)
+    });
+    let Some(source) = source else {
+        return false;
+    };
+    if source == owner {
+        return true;
+    }
+    let team = |client| {
+        world
+            .client_meta(crate::ClientId(client))
+            .map(|m| m.client_state_team)
+    };
+    let same = team(owner).is_some_and(|t| {
+        matches!(t, entity_iw4::TEAM_AXIS | entity_iw4::TEAM_ALLIES) && team(source) == Some(t)
+    });
+    same && !matches!(
+        world.round_script.object_field(0, "friendlyfire"),
+        Value::Int(1 | 3)
+    )
+}
+
+pub(crate) fn apply(world: &mut World, id: u64, hit: &ObjectHit, weapon: &str) -> bool {
+    let Some(mut armor) = airframe(world, id).and_then(|frame| frame.armor) else {
+        return false;
+    };
+    if hit.amount <= 0 || armor.health <= 0.0 || protected(world, id, &hit.attacker) {
+        return true;
+    }
+    let instant = matches!(
+        weapon,
+        "stinger_mp"
+            | "javelin_mp"
+            | "remotemissile_projectile_mp"
+            | "ac130_105mm_mp"
+            | "ac130_40mm_mp"
+    );
+    let share = match hit.means {
+        "MOD_RIFLE_BULLET" | "MOD_PISTOL_BULLET" => armor.protection.bullets,
+        _ => 1.0,
+    };
+    armor.health = if instant {
+        0.0
+    } else {
+        (armor.health - hit.amount as f32 * share).max(0.0)
+    };
+    world
+        .round_script
+        .set_object_field(id, "health", Value::Int(armor.health.ceil() as i32));
+    let lost = armor.protection.health as f32 - armor.health;
+    let smoke = if lost >= 0.66 * armor.protection.health as f32 {
+        Some(BLACK)
+    } else if lost >= 0.33 * armor.protection.health as f32 {
+        Some(WHITE)
+    } else {
+        None
+    };
+    if smoke != armor.smoke {
+        armor.smoke = smoke;
+        let sound = "cobra_helicopter_hit";
+        let _ = natives::engine::play_sound_at(world, hit.point, sound);
+    }
+    airframe_mut(world, id).unwrap().armor = Some(armor);
+    true
+}

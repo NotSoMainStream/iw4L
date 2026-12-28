@@ -7,6 +7,7 @@ use crate::script::host::{audio, guidance, hud, natives, presence, turrets, weap
 use glam::Vec3;
 use playerstate_iw4::buttons;
 
+pub(crate) mod damage;
 pub mod feel;
 pub(crate) mod gunner;
 pub(crate) mod missiles;
@@ -113,6 +114,7 @@ pub(crate) struct Airframe {
     craft: Option<feel::Craft>,
     trail: Vec3,
     crew: ropes::Crew,
+    armor: Option<damage::Armor>,
 }
 
 impl Airframe {
@@ -158,6 +160,7 @@ impl Airframe {
 pub(crate) struct Pilot {
     pub(crate) vehicle: u64,
     boarded_from: Option<Vec3>,
+    damageable: Option<bool>,
     seat: Option<PlayerLink>,
     ground: GroundReference,
     weapons_disabled: bool,
@@ -592,6 +595,7 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
                 craft: None,
                 trail: Vec3::ZERO,
                 crew: ropes::Crew::default(),
+                armor: None,
             }),
             ..Heli::default()
         }),
@@ -613,8 +617,10 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
             return Err(message);
         }
     };
+    let armor = damage::install(world, id, frame.craft);
+    airframe_mut(world, id).unwrap().armor = armor;
     let entity = world.round_script.entities.get_mut(&id).unwrap();
-    entity.can_damage = false;
+    entity.can_damage = armor.is_some();
     entity.anim_op = rotor.map(|clip| Some(clip.as_str().into()));
     diag::info!(
         Sim,
@@ -830,7 +836,15 @@ fn board(world: &mut World, client: u32, vehicle: u64) -> Result<(), String> {
     if let Some(frame) = &frame {
         feel::boarded(frame);
     }
+    let damageable = frame.and_then(|frame| frame.armor).and_then(|_| {
+        let object = world.round_script.players.get(&client)?.object;
+        Some(std::mem::replace(
+            &mut world.round_script.entities.get_mut(&object)?.can_damage,
+            false,
+        ))
+    });
     let mut pilot = Pilot {
+        damageable,
         vehicle,
         boarded_from: seat.is_none().then(|| Vec3::from_array(ps.origin)),
         seat,
@@ -1016,6 +1030,13 @@ fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
         return;
     };
     let id = crate::ClientId(client);
+    if let Some(previous) = pilot.damageable
+        && let Some(slot) = world.round_script.players.get(&client)
+        && let Some(entity) = world.round_script.entities.get_mut(&slot.object)
+    {
+        entity.can_damage = previous;
+        damage::shield(world, pilot.vehicle, None);
+    }
     let panel = pilot.panel.into_iter().flat_map(panel::Panel::elements);
     for element in pilot.sights.into_iter().flatten().chain(panel) {
         hud::destroy(world, element);
@@ -1386,6 +1407,7 @@ pub(super) fn handle_ropes(world: &mut World, id: u64) {
 }
 
 pub(super) fn aim_camera(world: &mut World, id: u64) {
+    damage::update(world, id);
     let Some(client) = pilot_of(world, id) else {
         return;
     };

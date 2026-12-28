@@ -369,6 +369,9 @@ pub(crate) fn damage_object(world: &mut World, object: u64, hit: &ObjectHit) -> 
     if world.round_script.entities[&object].kind == super::entities::EntityKind::Vehicle
         && world.round_script.profile != asset_core::RuntimeProfile::Campaign
     {
+        if super::vehicles::flight::damage::apply(world, object, hit, &weapon) {
+            return true;
+        }
         super::vehicles::damage(world, object, hit, attacker.clone(), &weapon, &part);
         return true;
     }

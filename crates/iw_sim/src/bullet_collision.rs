@@ -956,6 +956,7 @@ impl EntityCollisionEpoch {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntityCollisionTraceGeom {
+    pub(crate) protected_client: Option<ClientId>,
     pub(crate) world: Option<asset_core::atlas::WorldId>,
     pub(crate) body: Option<crate::entity_body::EntityBodyPose>,
     pub owner: AuthorityModelOwner,
@@ -980,6 +981,7 @@ impl EntityCollisionTraceGeom {
 
 #[derive(Clone, Debug)]
 pub struct EntityCollisionCapabilities {
+    pub(crate) protected_client: Option<ClientId>,
     pub(crate) body: Option<crate::entity_body::EntityBodyPose>,
     pub owner: AuthorityModelOwner,
     epoch: EntityCollisionEpoch,
@@ -1004,6 +1006,7 @@ impl EntityCollisionCapabilities {
             linked_brushes,
             hidden: false,
             solid: true,
+            protected_client: None,
             followed_pose: None,
         }
     }
@@ -1028,6 +1031,7 @@ impl EntityCollisionCapabilities {
             .map(|origin| asset_core::world_frame::SimPoint::from_slab(origin).world());
         if !self.solid {
             return EntityCollisionTraceGeom {
+                protected_client: None,
                 world,
                 body: None,
                 owner: self.owner,
@@ -1039,6 +1043,7 @@ impl EntityCollisionCapabilities {
             };
         }
         EntityCollisionTraceGeom {
+            protected_client: self.protected_client,
             world,
             body: self.body,
             owner: self.owner,
@@ -1846,7 +1851,16 @@ fn bullet_trace_filtered(
     }
 
     select_player_parts(&mut candidates, rifle_bullet);
-    select_first_hit(query, &mut candidates)
+    let mut result = select_first_hit(query, &mut candidates);
+    if let TraceOutcome::Hit { collider, .. } = &mut result
+        && let ColliderId::Player { client, .. } = *collider
+        && let Some(body) = script_models
+            .iter()
+            .find(|model| model.protected_client == Some(client))
+    {
+        *collider = ColliderId::EntityBody { owner: body.owner };
+    }
+    result
 }
 
 pub(crate) fn trace_simulation_ray(

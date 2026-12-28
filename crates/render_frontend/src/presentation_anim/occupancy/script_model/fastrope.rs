@@ -2,7 +2,7 @@ mod braid;
 mod grip;
 use super::{ScriptModelPoseProduct, ScriptOwnerRow};
 use glam::{Mat4, Vec3, vec3};
-use sim::door_gun::{ROPE_REACH, ROPE_SLIDE, rope_travel};
+use sim::door_gun::{ROPE_REACH, ROPE_SLIDE};
 use std::sync::Arc;
 
 fn ease(t: f32) -> f32 {
@@ -81,13 +81,13 @@ impl Slide {
                 bones.push(hand * grip::spread(sign, side, open));
             }
         }
-        let travel = rope_travel(left);
-        bones.push(Mat4::from_translation(Vec3::Z * (travel * braid::PERIOD)));
+        let eye = camera.translation();
+        let travel = (-eye.z).rem_euclid(braid::PERIOD);
+        bones.push(Mat4::from_translation(Vec3::Z * travel));
         model.gpu.palettes[0] = bones
             .iter()
             .map(Mat4::to_cols_array_2d)
             .collect::<Arc<[_]>>();
-        let eye = camera.translation();
         let up = hands.world_from_local.z_axis.truncate().normalize();
         let front = camera
             .forward()

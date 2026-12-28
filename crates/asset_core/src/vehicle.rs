@@ -98,7 +98,8 @@ pub struct VehicleEngineSounds {
 }
 
 pub const ROPE_TREE: &str = "black_hawk_ropes";
-pub const ROPE_CLIPS: [&str; 16] = [
+pub const ROPE_CLIPS: [&str; 17] = [
+    "bh_player_drop",
     "bh_1_idle",
     "bh_2_idle",
     "bh_4_idle",

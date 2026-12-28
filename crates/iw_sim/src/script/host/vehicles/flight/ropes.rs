@@ -1,6 +1,7 @@
 use super::*;
 use crate::script::host::{animations, entities::EntityKind, natives, spawners};
 use asset_core::ROPE_TREE;
+mod rider;
 
 pub(super) const ORDER: u32 = buttons::FRAG;
 const CABIN: &str = "tag_detach";
@@ -73,11 +74,20 @@ pub(crate) struct Crew {
     spawners: [Option<u64>; 6],
     ropes: [Option<u64>; 2],
     phase: Phase,
+    rider: Option<rider::Rider>,
     ordered_ms: i64,
     pub(super) lift: f32,
 }
 
 impl Crew {
+    pub(super) fn rappelling(&self) -> bool {
+        self.rider.is_some()
+    }
+
+    pub(super) fn on_rope(&self) -> bool {
+        self.rider.is_some_and(|rider| rider.sliding())
+    }
+
     pub(super) fn holds_still(&self) -> bool {
         self.phase != Phase::Riding
     }
@@ -232,6 +242,9 @@ pub(super) fn disembark(world: &mut World, vehicle: u64) {
     let Some(crew) = crew_mut(world, vehicle).map(std::mem::take) else {
         return;
     };
+    for id in crew.rider.iter().flat_map(rider::Rider::models) {
+        world.round_script.delete_entity(id);
+    }
     let men = crew.men.into_iter().flatten().map(|man| man.body);
     for id in men
         .chain(crew.ropes.into_iter().flatten())
@@ -243,7 +256,14 @@ pub(super) fn disembark(world: &mut World, vehicle: u64) {
     }
 }
 
-pub(super) fn order(world: &mut World, client: u32, vehicle: u64) {
+pub(super) fn cancel_rider(world: &mut World, vehicle: u64) {
+    let rider = crew_mut(world, vehicle).and_then(|crew| crew.rider.take());
+    for id in rider.iter().flat_map(rider::Rider::models) {
+        world.round_script.delete_entity(id);
+    }
+}
+
+pub(super) fn order(world: &mut World, client: u32, vehicle: u64, join: bool) {
     let Some(frame) = airframe(world, vehicle).filter(|frame| frame.door_gun()) else {
         return;
     };
@@ -251,6 +271,24 @@ pub(super) fn order(world: &mut World, client: u32, vehicle: u64) {
         || frame.crew.phase != Phase::Riding
     {
         return;
+    }
+    if join {
+        if frame.view != View::Door {
+            tell(world, client, "Switch to the side gun to fast-rope");
+            return;
+        }
+        if world.round_script.players[&client]
+            .piloting
+            .as_ref()
+            .is_some_and(|p| p.seat.is_some())
+        {
+            tell(world, client, "Cannot leave a scripted mission seat");
+            return;
+        }
+        if frame.crew.aboard() == 0 {
+            tell(world, client, "Land to pick up soldiers first");
+            return;
+        }
     }
     if frame.crew.aboard() == 0 {
         if !on_ground(world, vehicle) {
@@ -263,12 +301,21 @@ pub(super) fn order(world: &mut World, client: u32, vehicle: u64) {
         }
         return;
     }
-    match reach(world, vehicle, frame.crew) {
-        Ok(_) => {
+    let mut ordered = frame.crew;
+    ordered.rider = join.then(|| rider::Rider::new(client));
+    let clear = reach(world, vehicle, ordered).and_then(|_| {
+        if join {
+            rider::landing_spot(world, vehicle)?;
+        }
+        Ok(())
+    });
+    match clear {
+        Ok(()) => {
             let now = players::now_ms(world);
             if let Some(crew) = crew_mut(world, vehicle) {
                 crew.phase = Phase::Steadying;
                 crew.ordered_ms = now;
+                crew.rider = ordered.rider;
             }
             tell(world, client, "Hold still, ropes out");
         }
@@ -297,10 +344,13 @@ fn reach(world: &mut World, vehicle: u64, crew: Crew) -> Result<f32, String> {
     let mut lowest = f32::NEG_INFINITY;
     let mut highest = f32::INFINITY;
     let mut grounds = [f32::INFINITY, f32::NEG_INFINITY];
-    for (man, [_, clip]) in crew.men.iter().zip(SEATS) {
-        if man.is_none() {
-            continue;
-        }
+    for clip in crew
+        .men
+        .iter()
+        .zip(SEATS)
+        .filter_map(|(man, [_, clip])| man.is_some().then_some(clip))
+        .chain(crew.rider.map(|_| rider::CLIP))
+    {
         let landing = landing(world, vehicle, clip)?;
         lowest = lowest.max(LEAST_DROP - landing.drop);
         grounds = [
@@ -398,6 +448,7 @@ fn steady(world: &mut World, vehicle: u64, mut crew: Crew) -> Result<(), String>
         }
         Err(error) => {
             crew.phase = Phase::Riding;
+            crew.rider = None;
             crew.lift = 0.0;
             if let Some(client) = pilot_of(world, vehicle) {
                 tell(world, client, &error);
@@ -410,34 +461,49 @@ fn steady(world: &mut World, vehicle: u64, mut crew: Crew) -> Result<(), String>
     Ok(())
 }
 
+fn attach(
+    world: &mut World,
+    vehicle: u64,
+    tag: &str,
+    model: &str,
+    clip: &str,
+) -> Result<u64, String> {
+    let (origin, _) = presence::tag_world(world, vehicle, tag)
+        .ok_or_else(|| format!("the helicopter has no {tag}"))?;
+    let id = world
+        .round_script
+        .create_entity(EntityKind::Spawned, "script_model")?;
+    let presence = match presence::spawn_presence(world, origin) {
+        Ok(presence) => presence,
+        Err(error) => {
+            world.round_script.delete_entity(id);
+            return Err(error);
+        }
+    };
+    let number = world.gentity_number(presence);
+    let runtime = &mut world.round_script;
+    runtime.set_object_field(id, "origin", Value::Vector(origin));
+    runtime.set_object_field(id, "angles", Value::Vector([0.0; 3]));
+    runtime.set_object_field(id, "model", Value::string(model));
+    let entity = runtime.entities.get_mut(&id).unwrap();
+    entity.presence = Some(presence);
+    entity.solid = false;
+    entity.contents = 0;
+    entity.can_damage = false;
+    if let Some(number) = number {
+        entity.number = number;
+    }
+    if let Err(err) = animations::ride(world, id, ROPE_TREE, clip, vehicle, tag) {
+        world.round_script.delete_entity(id);
+        return Err(err);
+    }
+    Ok(id)
+}
+
 fn throw(world: &mut World, vehicle: u64, mut crew: Crew) -> Result<(), String> {
     for (side, [tag, model, clip]) in ROPES.into_iter().enumerate() {
-        let (origin, _) = presence::tag_world(world, vehicle, tag)
-            .ok_or_else(|| format!("the helicopter has no {tag}"))?;
-        let id = world
-            .round_script
-            .create_entity(EntityKind::Spawned, "script_model")?;
-        let presence = match presence::spawn_presence(world, origin) {
-            Ok(presence) => presence,
-            Err(error) => {
-                world.round_script.delete_entity(id);
-                return Err(error);
-            }
-        };
-        let number = world.gentity_number(presence);
-        let runtime = &mut world.round_script;
-        runtime.set_object_field(id, "origin", Value::Vector(origin));
-        runtime.set_object_field(id, "angles", Value::Vector([0.0; 3]));
-        runtime.set_object_field(id, "model", Value::string(model));
-        let entity = runtime.entities.get_mut(&id).unwrap();
-        entity.presence = Some(presence);
-        entity.solid = false;
-        entity.contents = 0;
-        entity.can_damage = false;
-        if let Some(number) = number {
-            entity.number = number;
-        }
-        animations::ride(world, id, ROPE_TREE, clip, vehicle, tag)?;
+        let id = attach(world, vehicle, tag, model, clip)?;
+        crew_mut(world, vehicle).unwrap().ropes[side] = Some(id);
         crew.ropes[side] = Some(id);
     }
     let room = room(world);
@@ -463,6 +529,9 @@ fn throw(world: &mut World, vehicle: u64, mut crew: Crew) -> Result<(), String> 
             client,
             &format!("Too many soldiers on the field; {left} stay aboard for now"),
         );
+    }
+    if let Some(rider) = &mut crew.rider {
+        rider.begin(world, vehicle)?;
     }
     crew.phase = Phase::Dropping;
     crew.lift = 0.0;
@@ -509,7 +578,12 @@ fn slide(world: &mut World, vehicle: u64, mut crew: Crew) -> Result<(), String> 
             *slot = None;
         }
     }
-    let sliding = crew.men.iter().flatten().any(|man| man.sliding);
+    if let Some(rider) = &mut crew.rider
+        && !rider.advance(world, vehicle, crew.ropes[0])?
+    {
+        crew.rider = None;
+    }
+    let sliding = crew.rappelling() || crew.men.iter().flatten().any(|man| man.sliding);
     if !sliding && crew.ropes.iter().all(Option::is_none) {
         crew.phase = Phase::Riding;
     }

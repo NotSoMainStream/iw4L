@@ -14,6 +14,7 @@ pub(super) struct ScriptedMotion {
     relative: bool,
     previous_mode: Option<super::super::actors::anim_mode::Mode>,
     shorter: f32,
+    aside: [f32; 2],
 }
 
 fn placement(args: &[Value]) -> Result<([f32; 3], [[f32; 3]; 3]), String> {
@@ -111,6 +112,17 @@ pub(crate) fn shorten_drop(world: &mut World, id: u64, shorter: f32) {
         .and_then(|anim| anim.scripted.as_mut())
     {
         motion.shorter = shorter;
+    }
+}
+
+pub(crate) fn move_aside(world: &mut World, id: u64, aside: [f32; 2]) {
+    if let Some(motion) = world
+        .round_script
+        .animators
+        .get_mut(&id)
+        .and_then(|anim| anim.scripted.as_mut())
+    {
+        motion.aside = aside;
     }
 }
 
@@ -305,6 +317,7 @@ fn start_internal(
         relative,
         previous_mode,
         shorter: 0.0,
+        aside: [0.0; 2],
     });
     if relative && let Some(actor) = runtime.actors.get_mut(&id) {
         actor.script_anim_mode = super::super::actors::anim_mode::Mode::PointRelative;
@@ -447,6 +460,9 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
             for (value, up) in origin.iter_mut().zip(motion.axis[2]) {
                 *value += up * motion.shorter * done;
             }
+        }
+        for (value, aside) in origin.iter_mut().zip(motion.aside) {
+            *value += aside;
         }
         if actor {
             motion.started = true;

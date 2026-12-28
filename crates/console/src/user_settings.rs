@@ -6,6 +6,9 @@ use tracing::warn;
 
 use crate::{BindButton, ConsoleDomain, KeyBinds, binds::wheel_button, display_button};
 
+const SETTINGS_HEADER: &str = "// IW4L user settings v";
+const SETTINGS_VERSION: u32 = 4;
+
 #[derive(Default)]
 pub(crate) struct PendingMenuBinding {
     id: Option<u32>,
@@ -343,7 +346,7 @@ fn parse_into<T: std::str::FromStr>(value: &str, slot: &mut T) {
 fn serialize_settings(settings: &frame::GameSettings, binds: &KeyBinds) -> String {
     let safe_name = settings.player_name.replace(['\n', '\r', '='], " ");
     let mut lines = vec![
-        "// IW4L user settings v3".to_owned(),
+        format!("{SETTINGS_HEADER}{SETTINGS_VERSION}"),
         format!(
             "resolution={}x{}",
             settings.resolution.width, settings.resolution.height
@@ -489,20 +492,21 @@ fn parse_settings(source: &str, settings: &mut frame::GameSettings, binds: &mut 
             warn!("settings bind: {warning}");
         }
     }
-    if !source
+    let version = source
         .lines()
-        .any(|line| line.trim() == "// IW4L user settings v3")
-    {
-        for (key, command) in [
-            (KeyCode::KeyT, "chatmodepublic"),
-            (KeyCode::KeyY, "chatmodeteam"),
-        ] {
-            if let Some(id) = input_iw4::command_id_lookup(command)
-                && binds.get(BindButton::Key(key)).is_none()
-                && !binds.iter().any(|(_, bound)| bound == id)
-            {
-                binds.set(BindButton::Key(key), id);
-            }
+        .find_map(|line| line.trim().strip_prefix(SETTINGS_HEADER)?.parse().ok())
+        .unwrap_or(0);
+    for (since, key, command) in [
+        (3, KeyCode::KeyT, "chatmodepublic"),
+        (3, KeyCode::KeyY, "chatmodeteam"),
+        (4, KeyCode::KeyH, "+fastrope"),
+    ] {
+        if version < since
+            && let Some(id) = input_iw4::command_id_lookup(command)
+            && binds.get(BindButton::Key(key)).is_none()
+            && !binds.iter().any(|(_, bound)| bound == id)
+        {
+            binds.set(BindButton::Key(key), id);
         }
     }
     if !binds.has_pad_binds() {

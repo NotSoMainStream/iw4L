@@ -21,6 +21,7 @@ const CLIMB_SPEED: f32 = 720.0;
 const ACCEL: f32 = 960.0;
 const CLIMB_ACCEL: f32 = 960.0;
 const UNPILOTED_SINK: f32 = 160.0;
+const LANDING_MARGIN: f32 = 48.0;
 const YAW_LIMITS: [f32; 3] = [120.0, 240.0, 240.0];
 const PITCH_LIMITS: [f32; 3] = [90.0, 180.0, 180.0];
 const ROLL_LIMITS: [f32; 3] = [45.0, 90.0, 60.0];
@@ -946,7 +947,11 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
             tell(
                 world,
                 client,
-                "Side gun   Mouse aims   Fire shoots   Aim spins the barrels   WASD flies   Q/E turn   V returns to chase",
+                if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
+                    "Side gun   Fire shoots   Aim spins   Q/E turn   F deploys soldiers   H joins them   V returns"
+                } else {
+                    "Side gun   Mouse aims   Fire shoots   Aim spins the barrels   WASD flies   Q/E turn   V returns to chase"
+                },
             );
         }
         return;
@@ -1035,6 +1040,7 @@ fn release(world: &mut World, client: u32, spot: Option<Vec3>) {
         return;
     };
     let id = crate::ClientId(client);
+    ropes::cancel_rider(world, pilot.vehicle);
     if let Some(previous) = pilot.damageable
         && let Some(slot) = world.round_script.players.get(&client)
         && let Some(entity) = world.round_script.entities.get_mut(&slot.object)
@@ -1155,12 +1161,16 @@ pub(super) fn seat_players(world: &mut World) {
             .is_some_and(|link| link.parent == pilot.vehicle);
         if !linked || !alive(world, client) || !world.round_script.live(&pilot.vehicle) {
             release(world, client, None);
-        } else if damage::disabled(world, pilot.vehicle) {
+        } else if damage::disabled(world, pilot.vehicle)
+            || airframe(world, pilot.vehicle).is_some_and(|frame| frame.crew.rappelling())
+        {
             continue;
+        } else if pressed & buttons::FASTROPE != 0 {
+            ropes::order(world, client, pilot.vehicle, true);
         } else if pressed & SWITCH_VIEW != 0 {
             switch_view(world, client, pilot.vehicle);
         } else if pressed & ropes::ORDER != 0 {
-            ropes::order(world, client, pilot.vehicle);
+            ropes::order(world, client, pilot.vehicle, false);
         } else if used && pilot.scope.is_some() {
             gunner::swap_polarity(world, client);
         } else if used
@@ -1230,6 +1240,17 @@ fn stick(world: &World, vehicle: u64) -> Option<Stick> {
         yaw_input: f32::from(u8::from(held(buttons::CHANGE_ZOOM))) - f32::from(u8::from(held(USE))),
         yaw: (!gunning).then_some(yaw),
         nose_down: if gunning { 0.0 } else { aim_tilt(pitch) },
+    })
+}
+
+fn player_below(world: &World, center: Vec3, half: Vec3) -> bool {
+    let reach = half.truncate().length() + LANDING_MARGIN;
+    world.round_script.players.keys().any(|client| {
+        let Some(ps) = world.player(crate::ClientId(*client)) else {
+            return false;
+        };
+        let gap = center - Vec3::from_array(ps.origin);
+        alive(world, *client) && gap.z > half.z && gap.truncate().length() < reach
     })
 }
 
@@ -1311,10 +1332,13 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
             ..Stick::default()
         });
     }
+    let start = origin + rotated(center, angles);
+    if stick.is_none() && player_below(world, start, half) {
+        stick = Some(Stick::default());
+    }
     let feel = feel::of(&frame);
     let seconds = players::now_ms(world) as f32 / 1000.0;
 
-    let start = origin + rotated(center, angles);
     if frame.view == View::Door {
         let old = angles[1];
         let wanted = stick.map_or(0.0, |s| s.yaw_input) * 65.0;
@@ -1440,6 +1464,9 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
     };
     let distance = CAMERA_DISTANCE + half.x * CAMERA_LENGTHS;
     let frame = airframe(world, id);
+    if frame.is_some_and(|frame| frame.crew.on_rope()) {
+        return;
+    }
     let inside = frame.and_then(|frame| frame.camera());
     let gunning = frame.is_some_and(|frame| frame.gunning());
     let door = frame.is_some_and(|frame| frame.view == View::Door);
@@ -1541,6 +1568,7 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
         .and_then(|client| gunner_input(world, id, client))
         .map(|(point, _)| Vec3::from_array(point));
     let (held, launching) = match (frame.door_gun(), frame.view) {
+        (true, View::Door) if frame.crew.rappelling() => (0, false),
         (true, View::Door) => (held, false),
         (true, _) => (0, held & FIRE_ROCKETS != 0),
         _ => (held, held & FIRE_ROCKETS != 0),

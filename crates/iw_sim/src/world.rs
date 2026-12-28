@@ -904,6 +904,13 @@ impl SimState {
         )
     }
 
+    pub(crate) fn models_starting<'a>(&'a self, start: &'a str) -> impl Iterator<Item = &'a str> {
+        self.model_library
+            .iter()
+            .filter(move |(name, model)| model.is_some() && name.starts_with(start))
+            .map(|(name, _)| name.as_str())
+    }
+
     pub fn flyable_model(&self, requested: &str) -> Result<String, String> {
         crate::script::host::vehicles::flight::choose_model(&self.helicopter_models(), requested)
     }

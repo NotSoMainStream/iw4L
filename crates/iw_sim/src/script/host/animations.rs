@@ -491,7 +491,7 @@ pub(super) fn settle_actor_trees(world: &mut World) {
 mod deltas;
 mod scripted;
 pub(crate) use scripted::{
-    actor_motion_active, ride, seconds_left, shorten_drop, stop_actor_motion,
+    actor_motion_active, move_aside, ride, seconds_left, shorten_drop, stop_actor_motion,
 };
 pub(crate) fn apply_scripted_motion(world: &mut World) -> Result<(), String> {
     scripted::apply(world)

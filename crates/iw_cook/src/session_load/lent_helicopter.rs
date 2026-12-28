@@ -59,6 +59,8 @@ const BLACK_HAWK: Loan = Loan {
     vehicle: Some("blackhawk_minigun"),
     models: &[
         "vehicle_blackhawk_minigun_hero",
+        "viewhands_player_us_army",
+        "fastrope_arms",
         "rope_test",
         "rope_test_ri",
     ],
@@ -78,6 +80,9 @@ const BLACK_HAWK: Loan = Loan {
         "minigun_heli_gatling_spindown4",
         "fastrope_start_npc",
         "fastrope_loop_npc",
+        "fastrope_start_plr",
+        "fastrope_loop_plr",
+        "fastrope_end_plr",
         "fastrope_end_npc",
     ],
     strings: &[],

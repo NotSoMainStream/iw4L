@@ -1,4 +1,5 @@
 use super::*;
+use crate::door_gun::{ROPE_REACH, ROPE_SLIDE, rope_travel};
 
 pub(super) const CLIP: &str = "bh_player_drop";
 const GUIDE: &str = "fastrope_arms";
@@ -9,8 +10,8 @@ const LOOK_PITCH: f32 = 30.0;
 pub(super) const QUEUE: f32 = 3.0;
 const LEAVE_SEAT: f32 = 5.2;
 const REACH_ROPE: f32 = 1.0;
-const HANDS_SHOWN: [f32; 2] = [3.95, 0.22];
-const GRIP: [f32; 2] = [3.95, 0.32];
+const HANDS_SHOWN: [f32; 2] = [ROPE_REACH, 0.22];
+const GRIP: [f32; 2] = [ROPE_REACH, 0.32];
 const GRIP_EASE: f32 = 0.5;
 const GRIP_BACK: f32 = 4.0;
 const GRIP_PITCH: f32 = 12.0;
@@ -50,6 +51,7 @@ struct Slide {
     aside: Vec3,
     spot: Vec3,
     down: bool,
+    door_height: Option<f32>,
 }
 
 impl Rider {
@@ -126,6 +128,7 @@ impl Rider {
             aside: Vec3::ZERO,
             spot,
             down: false,
+            door_height: None,
         });
         Ok(())
     }
@@ -176,7 +179,7 @@ impl Rider {
             } else {
                 0
             };
-            if left <= LEAVE_SEAT - REACH_ROPE && entity.loop_sound.is_none() {
+            if left <= ROPE_SLIDE && entity.loop_sound.is_none() {
                 entity.loop_sound = Some("fastrope_loop_plr".into());
             }
         }
@@ -187,7 +190,7 @@ impl Rider {
         facing[0] = math_iw4::angle_subtract(facing[0], 0.0);
         facing[0] += (GRIP_PITCH - facing[0]) * grip;
         facing[1] += math_iw4::angle_subtract(toward, facing[1]) * grip;
-        let catch = pulse(left, 3.33, 0.31);
+        let catch = pulse(left, ROPE_SLIDE - 0.19, 0.19);
         let brake = pulse(left, 1.03, 0.48);
         let brace = pulse(left, 0.53, 0.32);
         let sway = (left * 4.3).sin() * grip;
@@ -227,6 +230,12 @@ impl Rider {
         }
         let landed = ease(1.0 - left / TOUCH_DOWN);
         let eye = (eye - ahead * GRIP_BACK * grip).lerp(slide.spot + Vec3::Z * EYE_HEIGHT, landed);
+        let eye = if left <= LEAVE_SEAT - REACH_ROPE {
+            let top = *slide.door_height.get_or_insert(eye.z);
+            eye.with_z(top + (slide.spot.z + EYE_HEIGHT - top) * rope_travel(left))
+        } else {
+            eye
+        };
         let eye = eye + ahead.cross(Vec3::Z) * (0.65 * sway)
             - Vec3::Z * (1.8 * catch + 1.3 * brake + 6.0 * brace);
         let seat = Vec3::from_array(slide.seat.origin) + pose(world, vehicle).0 - slide.hover;

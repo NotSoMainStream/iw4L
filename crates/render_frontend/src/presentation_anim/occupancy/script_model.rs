@@ -725,13 +725,12 @@ fn pose_script_models(
         if *visibility == SceneVisibility::Hidden {
             continue;
         }
-        if owner.current_model.0.starts_with("viewhands_player_")
+        let close_up = if owner.current_model.0.starts_with("viewhands_player_")
             && let Some(node) = owner.dobj_state.tree.as_ref().and_then(|tree| {
                 tree.nodes
                     .iter()
                     .find(|n| n.clip.as_deref() == Some("bh_player_drop") && n.state.weight > 0.)
-            })
-        {
+            }) {
             let Some(client) = presented
                 .snapshot()
                 .and_then(|s| s.meta.for_client(local.0))
@@ -750,11 +749,14 @@ fn pose_script_models(
             if node.state.time > 0.88 {
                 locals.rope_release = Some((local.0, client.life_sequence, net.frame_clock.time()));
             }
-        }
-        let entnum = owner.gentity_number.map(u32::from);
+            true
+        } else {
+            false
+        };
+        let entnum = owner.gentity_number.filter(|_| !close_up).map(u32::from);
 
         let slot = entnum.map(|entnum| script_scene_slot(&gfx_scene.scene, entnum));
-        let portal_views = !cell_vis.views.is_empty();
+        let portal_views = !close_up && !cell_vis.views.is_empty();
         let mut walk_hidden = entnum.is_some_and(|entnum| gfx_scene.scene.scene_ent_hidden(entnum));
         if slot.as_ref().and_then(|slot| slot.skip).is_some() && !walk_hidden && !portal_views {
             continue;
@@ -762,7 +764,10 @@ fn pose_script_models(
         let Some(skels) = presented_skels(&scene_models.0, &owner.dobj_state) else {
             continue;
         };
-        let (world, placed) = (owner.world.index(), *transform);
+        let (world, mut placed) = (owner.world.index(), *transform);
+        if close_up && let Some(eye) = eye {
+            placed.translation = Vec3::from_array(eye);
+        }
         let origin = placed.translation.to_array();
         let radius = skels
             .first()
@@ -956,8 +961,8 @@ fn pose_script_models(
                 || walk_hidden || sphere_behind_frustum(origin, radius, &planes),
                 |visible| !visible,
             ),
-            lighting_origin: owner.lighting_origin_at(transform),
-            lookup_fallback: atpoint.fallback(owner.lighting_origin_at(transform), box_half),
+            lighting_origin: owner.lighting_origin_at(&placed),
+            lookup_fallback: atpoint.fallback(owner.lighting_origin_at(&placed), box_half),
             hero_lighting: persist
                 .mover_pose
                 .get(&owner.id.source_ordinal())

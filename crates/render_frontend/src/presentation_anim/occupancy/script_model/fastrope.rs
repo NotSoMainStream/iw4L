@@ -2,6 +2,7 @@ mod braid;
 mod grip;
 use super::{ScriptModelPoseProduct, ScriptOwnerRow};
 use glam::{Mat4, Vec3, vec3};
+use sim::door_gun::{ROPE_REACH, ROPE_SLIDE, rope_travel};
 use std::sync::Arc;
 
 fn ease(t: f32) -> f32 {
@@ -54,15 +55,18 @@ impl Slide {
             _ => sample,
         };
         self.clock = Some((now, left));
-        let squeeze = ease(1. - (left - 3.25).abs() / 0.28) + ease(1. - (left - 1.06).abs() / 0.48);
+        let squeeze =
+            ease(1. - (left - ROPE_SLIDE).abs() / 0.28) + ease(1. - (left - 1.06).abs() / 0.48);
         let mut bones = Vec::with_capacity(7);
         for sign in [1., -1.] {
-            let delay = if sign > 0. { 0. } else { 0.16 };
-            let reach = ease((3.94 - delay - left) / 0.54);
+            let delay = if sign > 0. { 0. } else { 0.12 };
+            let reach = ease((ROPE_REACH - delay - left) / 0.36);
             let release = ease((0.96 - delay - left) / 0.51);
             let away = 1. - reach * (1. - release);
-            let open = 1. - ease((3.4 - delay - left) / 0.23) * ease((left - 0.96 + delay) / 0.21);
-            let slide = (left * 4.6 + sign).sin();
+            let open = 1.
+                - ease((ROPE_REACH - 0.36 - delay - left) / 0.16)
+                    * ease((left - 0.96 + delay) / 0.21);
+            let slide = (left * 4.6 + sign).sin() * ease((ROPE_SLIDE - left) / 0.32);
             let shift = vec3(
                 sign * (away * 11. + release * 2.),
                 -away * 1.3,
@@ -77,17 +81,8 @@ impl Slide {
                 bones.push(hand * grip::spread(sign, side, open));
             }
         }
-        let t = (3.65 - left).clamp(0., 3.);
-        let travel = if t < 0.45 {
-            t * t / 0.9
-        } else if t > 2.35 {
-            2.45 - (3. - t).powi(2) / 1.3
-        } else {
-            t - 0.225
-        };
-        bones.push(Mat4::from_translation(
-            Vec3::Z * ((travel * 18.) % braid::PERIOD),
-        ));
+        let travel = rope_travel(left);
+        bones.push(Mat4::from_translation(Vec3::Z * (travel * braid::PERIOD)));
         model.gpu.palettes[0] = bones
             .iter()
             .map(Mat4::to_cols_array_2d)
@@ -99,7 +94,7 @@ impl Slide {
             .reject_from_normalized(up)
             .normalize_or_zero();
         let right = front.cross(up);
-        let entry = ease((3.92 - left) / 0.68);
+        let entry = ease((ROPE_REACH - left) / 0.52);
         let exit = ease((0.85 - left) / 0.62);
         let x = -0.12 + entry * (3.72 + 0.52 * (left * 3.).sin()) + exit * 12.;
         let y = 10.95 - 1.35 * entry + exit * 3.;

@@ -1,5 +1,13 @@
 use xmodel_runtime::TagRotation;
 
+pub const ROPE_REACH: f32 = 3.95;
+pub const ROPE_SLIDE: f32 = 3.15;
+
+pub fn rope_travel(left: f32) -> f32 {
+    let t = ((ROPE_SLIDE - left) / (ROPE_SLIDE - 0.55)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 pub const REST_YAW: f32 = -90.0;
 const YAW_SPAN: [f32; 2] = [-30.0, 50.0];
 const PITCH_SPAN: [f32; 2] = [-12.0, 40.0];

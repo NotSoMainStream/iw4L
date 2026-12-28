@@ -9,6 +9,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct ModelKey {
     hands: Option<String>,
+    braid: bool,
     seat: Option<pilot::Seat>,
     name: String,
     lod: Option<u8>,
@@ -33,6 +34,7 @@ pub(super) struct Surface {
 
 pub(super) struct Pose {
     pub geometry: Arc<Geometry>,
+    pub slide_left: Option<f32>,
     pub palettes: Vec<Arc<[[[f32; 4]; 4]]>>,
     pub gaze_pose: Option<xmodel_runtime::ActorGazePose>,
 }
@@ -54,6 +56,7 @@ impl Cache {
 
 pub(super) struct PrecomputedPose {
     signature: Vec<ModelKey>,
+    slide_left: Option<f32>,
     palettes: Vec<Arc<[[[f32; 4]; 4]]>>,
     gaze_pose: Option<xmodel_runtime::ActorGazePose>,
 }
@@ -76,9 +79,18 @@ pub(super) fn precompute_pose(
     camera_lods: &[Option<u8>],
     entries: &[dpvs_iw4::SceneEntSkinEntry],
 ) -> Option<PrecomputedPose> {
-    let skin = match gaze {
-        Some((_, bones)) => dobj.skin_matrices(bones),
-        None => super::script_skin_matrices(dobj, request, keys)?,
+    let grip = keys
+        .first()
+        .filter(|k| k.starts_with("viewhands_player_"))
+        .and_then(|_| fastrope::skin(dobj, request));
+    let slide_left = grip.as_ref().map(|g| g.0);
+    let skin = if let Some((_, grip)) = grip {
+        grip
+    } else {
+        match gaze {
+            Some((_, bones)) => dobj.skin_matrices(bones),
+            None => super::script_skin_matrices(dobj, request, keys)?,
+        }
     };
     let signature: Vec<_> = skels
         .iter()
@@ -108,6 +120,7 @@ pub(super) fn precompute_pose(
                 }
             }
             ModelKey {
+                braid: slide_left.is_some(),
                 seat: None,
                 hands: None,
                 name: keys.get(model).copied().unwrap_or(&skel.name).into(),
@@ -133,6 +146,7 @@ pub(super) fn precompute_pose(
         })
         .collect::<Option<_>>()?;
     Some(PrecomputedPose {
+        slide_left,
         signature,
         palettes,
         gaze_pose: gaze.map(|(pose, _)| *pose),
@@ -149,7 +163,12 @@ pub(super) fn finish_pose(
     let geometry = if let Some(found) = cache.geometries.get(&pre.signature) {
         Arc::clone(found)
     } else {
-        let geometry = Arc::new(build_geometry(catalog, skels, &pre.signature)?);
+        let geometry = Arc::new(build_geometry(
+            catalog,
+            skels,
+            &pre.signature,
+            &pre.palettes,
+        )?);
         cache
             .geometries
             .insert(pre.signature, Arc::clone(&geometry));
@@ -167,6 +186,7 @@ pub(super) fn finish_pose(
         }
     }
     Some(Pose {
+        slide_left: pre.slide_left,
         geometry,
         palettes: pre.palettes,
         gaze_pose: pre.gaze_pose,
@@ -177,7 +197,9 @@ fn build_geometry(
     catalog: &asset_world::MapXModelSceneCatalog,
     skels: &[&asset_model::ModelSkel],
     keys: &[ModelKey],
+    palettes: &[Arc<[[[f32; 4]; 4]]>],
 ) -> Option<Geometry> {
+    let braid = keys.first().is_some_and(|k| k.braid);
     let mut surfaces = Vec::new();
     let mut authored = Vec::new();
     let mut parts = Vec::new();
@@ -193,6 +215,7 @@ fn build_geometry(
                 *skel,
                 ModelKey {
                     hands: None,
+                    braid: false,
                     name: name.clone(),
                     lod: Some(0),
                     seat: None,
@@ -250,6 +273,11 @@ fn build_geometry(
             let controls = key.seat.is_some_and(|seat| {
                 pilot::fit(seat, surface, &mut vertices, skel.bones.len() as u32)
             });
+            if key.braid {
+                fastrope::fit(&mut vertices, &surface.indices, &palettes[model], skel);
+                surface.packed_vertices =
+                    vertices.iter().map(|v| bytemuck::cast(v.packed)).collect();
+            }
             let shape = PackedSkinShape::new(vertices);
             let rigid = key
                 .surfaces
@@ -262,7 +290,7 @@ fn build_geometry(
                 ranges: vec![SkinVertexRange {
                     start: 0,
                     count: surface.vert_n as u32,
-                    rigid: rigid && !controls,
+                    rigid: rigid && !controls && !key.braid,
                 }]
                 .into(),
             });
@@ -272,6 +300,29 @@ fn build_geometry(
             ));
         }
         surfaces.extend(posed);
+    }
+    if braid {
+        let asset_world::MapXModelSceneAsset::Captured { skel: rope, .. } =
+            catalog.get_name("rope_test_ri")?
+        else {
+            return None;
+        };
+        let (surface, vertices) = fastrope::mesh(rope)?;
+        parts.push(Surface {
+            controls: false,
+            model: 0,
+            shape: PackedSkinShape::new(vertices),
+            ranges: vec![SkinVertexRange {
+                start: 0,
+                count: surface.vert_n as u32,
+                rigid: false,
+            }]
+            .into(),
+        });
+        authored.push(
+            catalog.surface_material(&asset_world::MapXModelAssetKey("rope_test_ri".into()), 0),
+        );
+        surfaces.push(surface);
     }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let id = NEXT

@@ -85,6 +85,7 @@ fn scene_quat_from_mover_sample(sample: Option<&ScriptMoverCentitySample>) -> Op
 #[derive(Default)]
 pub(crate) struct ScriptModelPoseLocals {
     controls: pilot::Controls,
+    slide: fastrope::Slide,
     pub(super) rope_release: Option<(sim::ClientId, sim::LifeSequence, i32)>,
     pilot_hands: Option<String>,
     live_assets: Vec<usize>,
@@ -1007,6 +1008,15 @@ fn pose_script_models(
                 .and_then(|idx| remap.get(idx).copied().flatten());
         }
     }
+    if !frame.settings.third_person
+        && !presented.external_camera()
+        && !frame.view_subject.in_killcam()
+        && let Some((camera, _, _)) = cameras.fpv_view()
+    {
+        locals
+            .slide
+            .present(product, camera, net.frame_clock.time());
+    }
     gpu_cache.prune();
 }
 
@@ -1397,7 +1407,7 @@ fn script_skin_matrices(
     request: &xmodel_runtime::DObjPoseRequest,
     material_keys: &[&str],
 ) -> Option<Vec<Mat4>> {
-    let mut world = {
+    let world = {
         let _scope = perf::span!("present_pose_xanim", "iw4l.render");
         match xmodel_runtime::pose_dobj(dobj, request, Mat4::IDENTITY) {
             Ok(world) => world,
@@ -1409,12 +1419,6 @@ fn script_skin_matrices(
             }
         }
     };
-    if material_keys
-        .first()
-        .is_some_and(|name| name.starts_with("viewhands_player_"))
-    {
-        fastrope::pose(dobj, request, &mut world);
-    }
     let skin = {
         let _scope = perf::span!("present_pose_matrices", "iw4l.render");
         dobj.skin_matrices(&world)

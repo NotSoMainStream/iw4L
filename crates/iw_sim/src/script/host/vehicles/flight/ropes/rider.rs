@@ -222,6 +222,9 @@ impl Rider {
             return Ok(false);
         }
 
+        if left <= 0.21 {
+            world.set_origin(id, slide.spot.to_array());
+        }
         let landed = ease(1.0 - left / TOUCH_DOWN);
         let eye = (eye - ahead * GRIP_BACK * grip).lerp(slide.spot + Vec3::Z * EYE_HEIGHT, landed);
         let eye = eye + ahead.cross(Vec3::Z) * (0.65 * sway)

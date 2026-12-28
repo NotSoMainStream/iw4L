@@ -1177,6 +1177,22 @@ pub fn apply_fpv_placement(
         xhair_y: xhair[1],
         from_composed_axis: from_axis,
     };
+    if let Some((rider, life, released)) = anim.script_model_pose_locals.rope_release
+        && rider == local_id
+        && let Some(client) = presented
+            .snapshot()
+            .and_then(|s| s.meta.for_client(local_id))
+        && client.life_sequence == life
+        && client.linked_weapon_view.is_none()
+        && let elapsed = clock.time().saturating_sub(released)
+        && (0..540).contains(&elapsed)
+    {
+        let t = ((elapsed as f32 - 160.) / 380.).clamp(0., 1.);
+        let lowered = (1. - t * t * (3. - 2. * t)) * (1. - ps.f_weapon_pos_frac);
+        origin[2] -= 8. * lowered;
+        contrib.angles[0] += 24. * lowered;
+        contrib.angles[2] -= 12. * lowered;
+    }
     let placed = iw_view_placement_to_bevy_camera_local(origin, contrib.angles);
     let world_delta = viewweapon_view_to_world_delta(origin, kick.refdef_view_angles);
     let pose_origin = [

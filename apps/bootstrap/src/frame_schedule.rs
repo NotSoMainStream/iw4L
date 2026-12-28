@@ -367,7 +367,13 @@ pub(crate) fn update(s: &mut EngineState) {
     render_frontend::schedule::update_sun_shadow_frame(&s.frame, &mut s.frontend, &mut s.scene);
     if s.frame.in_match() {
         let aa = anim_assets!(s);
-        script_model::run_script_model_pose_and_commit(&mut s.scene, &s.net, &mut s.anim, aa);
+        script_model::run_script_model_pose_and_commit(
+            &s.frame,
+            &mut s.scene,
+            &s.net,
+            &mut s.anim,
+            aa,
+        );
     }
     hud::update_overhead_posed_players(&s.frame, &s.anim, &s.net, &mut s.hud);
     {

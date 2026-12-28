@@ -9,10 +9,10 @@ const LOOK_PITCH: f32 = 30.0;
 pub(super) const QUEUE: f32 = 3.0;
 const LEAVE_SEAT: f32 = 5.2;
 const REACH_ROPE: f32 = 1.0;
-const HANDS_SHOWN: [f32; 2] = [3.3, 0.45];
-const GRIP: [f32; 2] = [3.6, 0.3];
+const HANDS_SHOWN: [f32; 2] = [3.95, 0.22];
+const GRIP: [f32; 2] = [3.95, 0.32];
 const GRIP_EASE: f32 = 0.5;
-const GRIP_BACK: f32 = 5.0;
+const GRIP_BACK: f32 = 4.0;
 const GRIP_PITCH: f32 = 12.0;
 const PALMS: [&str; 6] = [
     "j_mid_ri_1",
@@ -171,7 +171,11 @@ impl Rider {
             }
         }
         if let Some(entity) = world.round_script.entities.get_mut(&slide.arms) {
-            entity.hidden = left > HANDS_SHOWN[0] || left < HANDS_SHOWN[1];
+            entity.shown_to = if (HANDS_SHOWN[1]..=HANDS_SHOWN[0]).contains(&left) {
+                1u64.checked_shl(self.client).unwrap_or(0)
+            } else {
+                0
+            };
             if left <= LEAVE_SEAT - REACH_ROPE && entity.loop_sound.is_none() {
                 entity.loop_sound = Some("fastrope_loop_plr".into());
             }
@@ -183,6 +187,12 @@ impl Rider {
         facing[0] = math_iw4::angle_subtract(facing[0], 0.0);
         facing[0] += (GRIP_PITCH - facing[0]) * grip;
         facing[1] += math_iw4::angle_subtract(toward, facing[1]) * grip;
+        let catch = pulse(left, 3.33, 0.31);
+        let brake = pulse(left, 1.03, 0.48);
+        let brace = pulse(left, 0.53, 0.32);
+        let sway = (left * 4.3).sin() * grip;
+        facing[0] += 3.0 * catch + 4.0 * brake + 5.0 * brace;
+        facing[2] += 1.4 * sway - 2.0 * catch + 1.1 * brake;
         let facing: [f32; 3] = std::array::from_fn(|i| {
             let seat = slide.seat.angles[i];
             seat + math_iw4::angle_subtract(facing[i], seat) * share
@@ -214,6 +224,8 @@ impl Rider {
 
         let landed = ease(1.0 - left / TOUCH_DOWN);
         let eye = (eye - ahead * GRIP_BACK * grip).lerp(slide.spot + Vec3::Z * EYE_HEIGHT, landed);
+        let eye = eye + ahead.cross(Vec3::Z) * (0.65 * sway)
+            - Vec3::Z * (1.8 * catch + 1.3 * brake + 6.0 * brace);
         let seat = Vec3::from_array(slide.seat.origin) + pose(world, vehicle).0 - slide.hover;
         world.client_meta_mut(id).linked_weapon_view = Some(crate::LinkedWeaponView {
             entity_num: self.client as i32,
@@ -222,6 +234,10 @@ impl Rider {
         });
         Ok(true)
     }
+}
+
+fn pulse(left: f32, center: f32, width: f32) -> f32 {
+    ease(1.0 - (left - center).abs() / width)
 }
 
 fn ease(share: f32) -> f32 {

@@ -1,5 +1,6 @@
 use crate::scene::camera_state::SceneVisibility;
 use frame::pose::LocalPose;
+mod fastrope;
 mod gaze;
 pub(crate) mod gpu_skin;
 mod pilot;
@@ -84,6 +85,7 @@ fn scene_quat_from_mover_sample(sample: Option<&ScriptMoverCentitySample>) -> Op
 #[derive(Default)]
 pub(crate) struct ScriptModelPoseLocals {
     controls: pilot::Controls,
+    pub(super) rope_release: Option<(sim::ClientId, sim::LifeSequence, i32)>,
     pilot_hands: Option<String>,
     live_assets: Vec<usize>,
     live_ids: HashSet<u32>,
@@ -243,6 +245,7 @@ pub fn run_script_model_occupy(
 }
 
 pub fn run_script_model_pose_and_commit(
+    frame: &frame::FrameState,
     scene: &mut crate::scene::RenderSceneState,
     net: &net::NetState,
     anim: &mut crate::presentation_anim::RenderAnimState,
@@ -251,7 +254,7 @@ pub fn run_script_model_pose_and_commit(
     publish_script_model_dobjs(scene, anim, assets);
     gaze::update(scene, net, anim, assets);
     publish_script_model_bolt_poses(scene, anim, assets);
-    pose_script_models(scene, net, anim, assets);
+    pose_script_models(frame, scene, net, anim, assets);
     commit_script_model_draw_plan(scene, anim, assets);
 }
 
@@ -633,6 +636,7 @@ fn occupy_script_model_scene_ents(
 }
 
 fn pose_script_models(
+    frame: &frame::FrameState,
     scene: &crate::scene::RenderSceneState,
     net: &net::NetState,
     anim: &mut crate::presentation_anim::RenderAnimState,
@@ -719,6 +723,32 @@ fn pose_script_models(
             .map(|id| id.to_wire());
         if *visibility == SceneVisibility::Hidden {
             continue;
+        }
+        if owner.current_model.0.starts_with("viewhands_player_")
+            && let Some(node) = owner.dobj_state.tree.as_ref().and_then(|tree| {
+                tree.nodes
+                    .iter()
+                    .find(|n| n.clip.as_deref() == Some("bh_player_drop") && n.state.weight > 0.)
+            })
+        {
+            let Some(client) = presented
+                .snapshot()
+                .and_then(|s| s.meta.for_client(local.0))
+            else {
+                continue;
+            };
+            if frame.view_subject.in_killcam()
+                || presented.external_camera()
+                || frame.settings.third_person
+                || client
+                    .linked_weapon_view
+                    .is_none_or(|view| view.entity_num != local.0.0 as i32)
+            {
+                continue;
+            }
+            if node.state.time > 0.88 {
+                locals.rope_release = Some((local.0, client.life_sequence, net.frame_clock.time()));
+            }
         }
         let entnum = owner.gentity_number.map(u32::from);
 
@@ -1367,7 +1397,7 @@ fn script_skin_matrices(
     request: &xmodel_runtime::DObjPoseRequest,
     material_keys: &[&str],
 ) -> Option<Vec<Mat4>> {
-    let world = {
+    let mut world = {
         let _scope = perf::span!("present_pose_xanim", "iw4l.render");
         match xmodel_runtime::pose_dobj(dobj, request, Mat4::IDENTITY) {
             Ok(world) => world,
@@ -1379,6 +1409,12 @@ fn script_skin_matrices(
             }
         }
     };
+    if material_keys
+        .first()
+        .is_some_and(|name| name.starts_with("viewhands_player_"))
+    {
+        fastrope::pose(dobj, request, &mut world);
+    }
     let skin = {
         let _scope = perf::span!("present_pose_matrices", "iw4l.render");
         dobj.skin_matrices(&world)

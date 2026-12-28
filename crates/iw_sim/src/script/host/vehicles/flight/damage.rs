@@ -29,6 +29,7 @@ pub(super) struct Armor {
     health: f32,
     tag: &'static str,
     next_puff: i64,
+    crash: Option<Crash>,
     smoke: Option<&'static str>,
 }
 
@@ -51,6 +52,7 @@ pub(super) fn install(world: &mut World, id: u64, craft: Option<Craft>) -> Optio
         health: protection.health as f32,
         tag,
         next_puff: 0,
+        crash: None,
         smoke: None,
     })
 }
@@ -172,7 +174,27 @@ pub(crate) fn apply(world: &mut World, id: u64, hit: &ObjectHit, weapon: &str) -
         .round_script
         .set_object_field(id, "health", Value::Int(armor.health.ceil() as i32));
     let lost = armor.protection.health as f32 - armor.health;
-    let smoke = if lost >= 0.66 * armor.protection.health as f32 {
+    let smoke = if armor.health <= 0.0 {
+        let now = players::now_ms(world);
+        let empty = pilot_of(world, id).is_none();
+        let heli = world.round_script.vehicles.get_mut(&id).unwrap();
+        heli.velocity = heli.velocity.map(|speed| speed * 0.6);
+        heli.engine = None;
+        armor.crash = Some(Crash {
+            start: now,
+            secondary: false,
+            impact: if empty {
+                Some(Impact::Parked)
+            } else if instant {
+                Some(Impact::Air)
+            } else {
+                None
+            },
+        });
+        world.round_script.entities.get_mut(&id).unwrap().loop_sound =
+            Some("cobra_helicopter_dying_loop".into());
+        Some("fire/fire_smoke_trail_l")
+    } else if lost >= 0.66 * armor.protection.health as f32 {
         Some(BLACK)
     } else if lost >= 0.33 * armor.protection.health as f32 {
         Some(WHITE)
@@ -181,9 +203,85 @@ pub(crate) fn apply(world: &mut World, id: u64, hit: &ObjectHit, weapon: &str) -
     };
     if smoke != armor.smoke {
         armor.smoke = smoke;
-        let sound = "cobra_helicopter_hit";
+        let sound = if armor.crash.is_some() {
+            "cobra_helicopter_dying_layer"
+        } else {
+            "cobra_helicopter_hit"
+        };
         let _ = natives::engine::play_sound_at(world, hit.point, sound);
     }
     airframe_mut(world, id).unwrap().armor = Some(armor);
     true
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Impact {
+    Air,
+    Parked,
+    Surface(Vec3),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Crash {
+    start: i64,
+    secondary: bool,
+    impact: Option<Impact>,
+}
+
+pub(super) fn disabled(world: &World, id: u64) -> bool {
+    airframe(world, id)
+        .and_then(|frame| frame.armor)
+        .and_then(|armor| armor.crash)
+        .is_some()
+}
+
+fn effect(world: &mut World, at: Vec3, name: &str, sound: &str) {
+    puff(world, at.to_array(), name);
+    let _ = natives::engine::play_sound_at(world, at.to_array(), sound);
+}
+
+pub(super) fn fall(world: &mut World, id: u64) -> Option<physics::Motion> {
+    let mut crash = airframe(world, id)?.armor?.crash?;
+    let elapsed = players::now_ms(world) - crash.start;
+    let (mut origin, mut angles) = pose(world, id);
+    let mut velocity = Vec3::from_array(world.round_script.vehicles[&id].velocity);
+    if crash.impact.is_none() {
+        if let Ok((center, half)) = hull(world, id) {
+            let start = origin + rotated(center, angles);
+            velocity.z -= 800.0 * TICK_S;
+            let end = start + velocity * TICK_S;
+            let contact = sweep_hull(world, start, end, half, owner(world, id));
+            angles[1] = math_iw4::angle_subtract(angles[1] + 180.0 * TICK_S, 0.0);
+            angles[0] += (24.0 - angles[0]) * TICK_S * 2.0;
+            angles[2] += (-35.0 - angles[2]) * TICK_S * 2.0;
+            origin = start.lerp(end, contact.fraction) - rotated(center, angles);
+            if contact.startsolid != 0 || contact.fraction < 1.0 {
+                let normal = Vec3::from_array(contact.normal);
+                let reach = normal.abs().dot(half);
+                crash.impact = Some(Impact::Surface(
+                    start.lerp(end, contact.fraction) - normal * (reach - 12.0).max(0.0),
+                ));
+            } else if elapsed >= 5000 {
+                crash.impact = Some(Impact::Air);
+            }
+            if !crash.secondary && elapsed >= 450 {
+                effect(
+                    world,
+                    start,
+                    "explosions/helicopter_explosion_secondary_small",
+                    "cobra_helicopter_secondary_exp",
+                );
+                crash.secondary = true;
+            }
+        } else {
+            crash.impact = Some(Impact::Air);
+        }
+        airframe_mut(world, id)?.armor.as_mut()?.crash = Some(crash);
+    }
+    Some(physics::Motion {
+        origin: origin.to_array(),
+        angles,
+        velocity: velocity.to_array(),
+        notes: Vec::new(),
+    })
 }

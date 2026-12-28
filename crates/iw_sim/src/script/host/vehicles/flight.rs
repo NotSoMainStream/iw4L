@@ -524,6 +524,9 @@ pub(crate) fn toggle(world: &mut World, client: u32, requested: &str) -> bool {
         .get(&client)
         .and_then(|slot| slot.piloting.clone())
     {
+        if damage::disabled(world, pilot.vehicle) {
+            return false;
+        }
         let seated = pilot
             .seat
             .is_some_and(|seat| world.round_script.live(&seat.parent));
@@ -639,6 +642,7 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
     board(world, client, id)?;
     for parked in parked(world) {
         if parked != id
+            && !damage::disabled(world, parked)
             && world.round_script.vehicles[&parked].owner == Some(client)
             && pilot_of(world, parked).is_none()
         {
@@ -1139,6 +1143,8 @@ pub(super) fn seat_players(world: &mut World) {
             .is_some_and(|link| link.parent == pilot.vehicle);
         if !linked || !alive(world, client) || !world.round_script.live(&pilot.vehicle) {
             release(world, client, None);
+        } else if damage::disabled(world, pilot.vehicle) {
+            continue;
         } else if pressed & SWITCH_VIEW != 0 {
             switch_view(world, client, pilot.vehicle);
         } else if pressed & ropes::ORDER != 0 {
@@ -1169,6 +1175,9 @@ fn board_nearby(world: &mut World, client: u32) {
     };
     let mut nearest: Option<(f32, u64)> = None;
     for id in parked(world) {
+        if damage::disabled(world, id) {
+            continue;
+        }
         let (Ok(seat), Ok((_, half))) = (seat(world, id), physics::bounds(world, id)) else {
             continue;
         };
@@ -1272,6 +1281,9 @@ fn aim_tilt(pitch: f32) -> f32 {
 }
 
 pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, String> {
+    if let Some(motion) = damage::fall(world, id) {
+        return Ok(motion);
+    }
     let (center, half) = hull(world, id)?;
     let (origin, mut angles) = pose(world, id);
     let exclude = owner(world, id);
@@ -1494,6 +1506,9 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
 }
 
 pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> {
+    if damage::disabled(world, id) {
+        return Ok(());
+    }
     let Some(frame) = airframe(world, id).filter(Airframe::armed) else {
         return Ok(());
     };

@@ -6,6 +6,7 @@ const ARMS: &str = "viewhands_player_";
 const BORROWED_ARMS: &str = "us_army";
 const LOOK_YAW: [f32; 2] = [-40.0, 18.0];
 const LOOK_PITCH: f32 = 30.0;
+pub(super) const QUEUE: f32 = 3.0;
 const LEAVE_SEAT: f32 = 5.2;
 const REACH_ROPE: f32 = 1.0;
 const HANDS_SHOWN: [f32; 2] = [3.3, 0.45];
@@ -28,6 +29,9 @@ const STEP: f32 = 18.0;
 const RING: f32 = 24.0;
 const RINGS: u32 = 10;
 const AROUND: u32 = 12;
+const HEADROOM: f32 = 200.0;
+const COVER: u32 =
+    crate::bullet_collision::MASK_PHYS_WORLD & !crate::bullet_collision::CONTENTS_BODY;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Rider {
@@ -66,7 +70,12 @@ impl Rider {
             .flat_map(|slide| [slide.guide, slide.arms])
     }
 
-    pub(super) fn begin(&mut self, world: &mut World, vehicle: u64) -> Result<(), String> {
+    pub(super) fn begin(
+        &mut self,
+        world: &mut World,
+        vehicle: u64,
+        skip: f32,
+    ) -> Result<(), String> {
         let id = crate::ClientId(self.client);
         let seat = world
             .client_meta(id)
@@ -75,11 +84,11 @@ impl Rider {
         let landing = landing(world, vehicle, CLIP)?;
         let spot = landing_spot(world, vehicle).unwrap_or(landing.ground + Vec3::Z);
         let arms = arms(world, id).ok_or("no first-person arms for the rope")?;
-        let guide = attach(world, vehicle, CABIN, GUIDE, CLIP)?;
+        let guide = attach(world, vehicle, CABIN, GUIDE, CLIP, skip)?;
         if let Some(entity) = world.round_script.entities.get_mut(&guide) {
             entity.hidden = true;
         }
-        let arms = match attach(world, vehicle, CABIN, &arms, CLIP) {
+        let arms = match attach(world, vehicle, CABIN, &arms, CLIP, skip) {
             Ok(arms) => arms,
             Err(error) => {
                 world.round_script.delete_entity(guide);
@@ -264,8 +273,12 @@ pub(super) fn landing_spot(world: &mut World, vehicle: u64) -> Result<Vec3, Stri
             }
             let below = over - Vec3::Z * STEP * 3.0;
             let floor = trace(over, below, MASK_PLAYER_SOLID);
-            (floor.startsolid == 0 && floor.fraction < 1.0 && floor.normal[2] >= 0.7)
-                .then(|| over.lerp(below, floor.fraction) + Vec3::Z * 0.125)
+            if floor.startsolid != 0 || floor.fraction >= 1.0 || floor.normal[2] < 0.7 {
+                return None;
+            }
+            let spot = over.lerp(below, floor.fraction) + Vec3::Z * 0.125;
+            let above = trace(spot + Vec3::Z * STEP, spot + Vec3::Z * HEADROOM, COVER);
+            (above.startsolid == 0 && above.fraction >= 1.0).then_some(spot)
         })
         .ok_or_else(|| "No room for you to land here".into())
 }

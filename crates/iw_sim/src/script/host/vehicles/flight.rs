@@ -950,7 +950,7 @@ fn switch_view(world: &mut World, client: u32, vehicle: u64) {
                 if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
                     "Side gun   Fire shoots   Aim spins   Q/E turn   F deploys soldiers   H joins them   V returns"
                 } else {
-                    "Side gun   Mouse aims   Fire shoots   Aim spins the barrels   WASD flies   Q/E turn   V returns to chase"
+                    "Side gun   Fire shoots   Aim spins   WASD flies   Q/E turn   H ropes down   V returns"
                 },
             );
         }

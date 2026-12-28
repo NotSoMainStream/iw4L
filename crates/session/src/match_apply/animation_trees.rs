@@ -48,13 +48,20 @@ pub(super) fn prepare(
         );
         trees.insert(name, product);
     }
-    match rope_tree(xanims) {
-        Ok(tree) => {
-            trees.insert(asset_core::ROPE_TREE.to_owned(), tree);
-        }
-        Err(error) => diag::info!(Sim, "no soldiers for the Black Hawk: {error}"),
-    }
+    trees.extend(ropes(xanims));
     Ok(Arc::new(trees))
+}
+
+pub(super) fn ropes(
+    xanims: &asset_anim::XAnimCatalog,
+) -> Option<(String, sim::script::ScriptAnimTree)> {
+    match rope_tree(xanims) {
+        Ok(tree) => Some((asset_core::ROPE_TREE.to_owned(), tree)),
+        Err(error) => {
+            diag::info!(Sim, "no ropes for the Black Hawk: {error}");
+            None
+        }
+    }
 }
 
 fn rope_tree(xanims: &asset_anim::XAnimCatalog) -> Result<sim::script::ScriptAnimTree, String> {

@@ -35,6 +35,7 @@ const UNITS_PER_FOOT: f32 = 12.0;
 const FARTHEST_MOVE: f32 = 1200.0;
 const HEIGHT_MARGIN: f32 = 24.0;
 const HEIGHT_PACE: f32 = 1.5;
+const COILED: f32 = 1.7;
 const STEADY_PATIENCE_MS: i64 = 10_000;
 const NOT_RANK_AND_FILE: [&str; 12] = [
     "hero",
@@ -267,9 +268,8 @@ pub(super) fn order(world: &mut World, client: u32, vehicle: u64, join: bool) {
     let Some(frame) = airframe(world, vehicle).filter(|frame| frame.door_gun()) else {
         return;
     };
-    if world.round_script.profile != asset_core::RuntimeProfile::Campaign
-        || frame.crew.phase != Phase::Riding
-    {
+    let alone = world.round_script.profile != asset_core::RuntimeProfile::Campaign;
+    if frame.crew.phase != Phase::Riding || (alone && !join) {
         return;
     }
     if join {
@@ -285,12 +285,12 @@ pub(super) fn order(world: &mut World, client: u32, vehicle: u64, join: bool) {
             tell(world, client, "Cannot leave a scripted mission seat");
             return;
         }
-        if frame.crew.aboard() == 0 {
+        if !alone && frame.crew.aboard() == 0 {
             tell(world, client, "Land to pick up soldiers first");
             return;
         }
     }
-    if frame.crew.aboard() == 0 {
+    if !alone && frame.crew.aboard() == 0 {
         if !on_ground(world, vehicle) {
             tell(world, client, "Land to pick up more soldiers");
             return;
@@ -467,6 +467,7 @@ fn attach(
     tag: &str,
     model: &str,
     clip: &str,
+    skip: f32,
 ) -> Result<u64, String> {
     let (origin, _) = presence::tag_world(world, vehicle, tag)
         .ok_or_else(|| format!("the helicopter has no {tag}"))?;
@@ -493,7 +494,9 @@ fn attach(
     if let Some(number) = number {
         entity.number = number;
     }
-    if let Err(err) = animations::ride(world, id, ROPE_TREE, clip, vehicle, tag) {
+    if let Err(err) = animations::ride(world, id, ROPE_TREE, clip, vehicle, tag)
+        .and_then(|()| animations::skip(world, id, ROPE_TREE, clip, skip))
+    {
         world.round_script.delete_entity(id);
         return Err(err);
     }
@@ -501,8 +504,10 @@ fn attach(
 }
 
 fn throw(world: &mut World, vehicle: u64, mut crew: Crew) -> Result<(), String> {
+    let alone = crew.aboard() == 0;
+    let skip = if alone { COILED } else { 0.0 };
     for (side, [tag, model, clip]) in ROPES.into_iter().enumerate() {
-        let id = attach(world, vehicle, tag, model, clip)?;
+        let id = attach(world, vehicle, tag, model, clip, skip)?;
         crew_mut(world, vehicle).unwrap().ropes[side] = Some(id);
         crew.ropes[side] = Some(id);
     }
@@ -531,7 +536,7 @@ fn throw(world: &mut World, vehicle: u64, mut crew: Crew) -> Result<(), String> 
         );
     }
     if let Some(rider) = &mut crew.rider {
-        rider.begin(world, vehicle)?;
+        rider.begin(world, vehicle, if alone { rider::QUEUE } else { 0.0 })?;
     }
     crew.phase = Phase::Dropping;
     crew.lift = 0.0;

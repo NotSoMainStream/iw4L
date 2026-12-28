@@ -104,6 +104,31 @@ pub(crate) fn ride(
     Ok(())
 }
 
+pub(crate) fn skip(
+    world: &mut World,
+    id: u64,
+    tree: &str,
+    name: &str,
+    seconds: f32,
+) -> Result<(), String> {
+    let length = clip(world, tree, name)?.duration();
+    let anim = world
+        .round_script
+        .animators
+        .get_mut(&id)
+        .ok_or("entity has no animation tree")?;
+    let node = anim.node(&Value::Animation {
+        tree: tree.into(),
+        name: name.into(),
+    })?;
+    let mut state = anim.runtime.states()[node.0 as usize];
+    state.time = (seconds / length).clamp(0.0, 0.99);
+    state.old_time = state.time;
+    anim.runtime
+        .set_state(node, state)
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) fn shorten_drop(world: &mut World, id: u64, shorter: f32) {
     if let Some(motion) = world
         .round_script

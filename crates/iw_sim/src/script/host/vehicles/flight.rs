@@ -13,6 +13,7 @@ pub(crate) mod gunner;
 pub(crate) mod missiles;
 mod panel;
 mod ropes;
+pub(crate) mod wreck;
 
 const CRUISE_SPEED: f32 = 110.0 * MPH;
 const BOOST_SPEED: f32 = 200.0 * MPH;

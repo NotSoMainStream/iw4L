@@ -13,6 +13,7 @@ struct Loan {
     own_impacts: &'static [&'static str],
     sounds: &'static [&'static str],
     strings: &'static [(&'static str, &'static str)],
+    wrecks: bool,
     animations: &'static [&'static str],
 }
 
@@ -47,6 +48,7 @@ const LITTLE_BIRD_ARMAMENT: Loan = Loan {
         "littlebird_gatling_fire",
     ],
     strings: &[],
+    wrecks: false,
     animations: &[],
 };
 
@@ -79,6 +81,7 @@ const BLACK_HAWK: Loan = Loan {
         "fastrope_end_npc",
     ],
     strings: &[],
+    wrecks: false,
     animations: &asset_core::ROPE_CLIPS,
 };
 
@@ -115,6 +118,7 @@ const LOANS: [Loan; 3] = [
                 "PLATFORM_UI_AC130_TOGGLE_THERMAL",
             ),
         ],
+        wrecks: false,
         animations: &[],
     },
 ];
@@ -132,9 +136,13 @@ pub(super) fn start(
     };
     let loans: &[Loan] = match profile {
         asset_core::RuntimeProfile::Campaign => &LOANS,
-        asset_core::RuntimeProfile::Multiplayer if family == asset_core::FamilyId::IW4 => {
-            &[LITTLE_BIRD_ARMAMENT, BLACK_HAWK]
-        }
+        asset_core::RuntimeProfile::Multiplayer if family == asset_core::FamilyId::IW4 => &[
+            LITTLE_BIRD_ARMAMENT,
+            Loan {
+                wrecks: true,
+                ..BLACK_HAWK
+            },
+        ],
         _ => return Vec::new(),
     };
     loans
@@ -231,19 +239,27 @@ fn trim(
     loan: &Loan,
     mut assets: VehicleAssets,
 ) -> Result<VehicleAssets, String> {
-    let models: BTreeSet<_> = loan.models.iter().map(|name| (*name).to_owned()).collect();
-    assets.models.retain_names(&models);
+    let mut models = BTreeSet::new();
     assets.xanims = std::mem::take(&mut assets.xanims).into_named(loan.animations);
     let mut keep = BTreeSet::new();
-    for &name in loan.models {
+    let wrecks = asset_core::HELI_WRECKS
+        .into_iter()
+        .filter(|_| loan.wrecks)
+        .flatten();
+    for &name in loan.models.iter().chain(wrecks) {
         let Some(asset_world::MapXModelSceneAsset::Captured { skel, .. }) =
             assets.models.get_name(name)
         else {
+            if !loan.models.contains(&name) {
+                continue;
+            }
             return Err(format!("{name} is missing"));
         };
+        models.insert(name.to_owned());
         keep.extend(skel.surface_materials.iter().flatten().map(|id| id.get()));
     }
 
+    assets.models.retain_names(&models);
     let weapons = &mut assets.weapons.weapons;
     for missile in loan.missiles {
         if !weapons.rework_missile(missile.weapon, missile.sounds_from, missile.name) {
@@ -304,9 +320,12 @@ fn trim(
     let impacts = combat_fx()
         .filter_map(|fx| fx.impacts.as_deref())
         .flat_map(asset_game::OwnedFxImpactTable::effects);
+    let fire = loan
+        .wrecks
+        .then(|| asset_game::FxName::engine("fire/firelp_med_pm_nolight"));
     assets
         .fx
-        .retain_reachable(effects.chain(trails).chain(impacts));
+        .retain_reachable(effects.chain(trails).chain(impacts).chain(fire));
     assets.fx_models.keep_referenced(&assets.fx.model_hints());
     assets.weapons.tracers.retain_named(
         &combat_fx()

@@ -1,3 +1,21 @@
+pub const HELI_WRECKS: [&[&str]; 3] = [
+    &[
+        "vehicle_little_bird_dest_body1",
+        "vehicle_little_bird_dest_body2",
+        "vehicle_little_bird_dest_tail",
+        "vehicle_little_bird_dest_rotor",
+    ],
+    &[
+        "vehicle_apache_d_body",
+        "vehicle_apache_d_cockpit",
+        "vehicle_apache_d_tail",
+        "vehicle_apache_d_rotor",
+        "vehicle_apache_d_wing",
+        "vehicle_apache_d_gun",
+    ],
+    &["vehicle_blackhawk_crash"],
+];
+
 /// Prepared vehicle motion and wheel contact inputs, in world units.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VehicleMotion {

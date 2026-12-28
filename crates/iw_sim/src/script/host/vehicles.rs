@@ -1446,6 +1446,7 @@ pub(crate) fn advance(world: &mut World) {
             plane.origin = origin;
         }
     }
+    flight::wreck::advance(world);
     flight::seat_players(world);
     let ids: Vec<u64> = world.round_script.vehicles.keys().copied().collect();
     let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);

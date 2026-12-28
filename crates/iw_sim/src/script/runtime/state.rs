@@ -233,6 +233,7 @@ round_host! {
         pub(crate) blasts: Vec<host::entity_damage::ScriptBlast>,
         pub hits: Vec<host::entity_damage::ScriptHit>,
         pub(crate) grenade_touches: Vec<host::triggers::GrenadeTouch>,
+        pub(crate) wrecks: VecDeque<host::vehicles::flight::wreck::Wreck>,
         pub(crate) vehicles: BTreeMap<u64, host::vehicles::Heli>,
         pub(crate) planes: BTreeMap<u64, host::vehicles::Plane>,
         pub extensions: crate::script::extensions::RoundExtensions,

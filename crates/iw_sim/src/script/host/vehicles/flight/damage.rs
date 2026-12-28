@@ -94,7 +94,7 @@ pub(super) fn update(world: &mut World, id: u64) {
     puff(world, origin, name);
 }
 
-fn puff(world: &mut World, origin: [f32; 3], name: &str) {
+pub(super) fn puff(world: &mut World, origin: [f32; 3], name: &str) {
     let tick = world.step_request.as_ref().expect("step_request").tick;
     let index = world.effect_name_index(name);
     world.push_entity_event(
@@ -305,7 +305,8 @@ pub(super) fn finish(world: &mut World, id: u64) {
             origin + rotated(center, angles) - Vec3::Z * (half.z - 12.0)
         })
     };
-    let name = match (frame.craft, air) {
+    let craft = frame.craft;
+    let name = match (craft, air) {
         (Some(Craft::Apache), true) => "explosions/aerial_explosion_apache_mp",
         (Some(Craft::Apache), false) => "explosions/helicopter_explosion_apache",
         (Some(Craft::BlackHawk), true) => "explosions/aerial_explosion_heli_large",
@@ -364,4 +365,7 @@ pub(super) fn finish(world: &mut World, id: u64) {
         }
     }
     remove(world, id);
+    if let Some(craft) = craft {
+        wreck::scatter(world, craft, at, angles[1]);
+    }
 }

@@ -1092,7 +1092,18 @@ fn exit_spot(world: &mut World, vehicle: u64, drop: f32) -> Option<Vec3> {
     let reach = exit_distance(half);
     let angles = pose(world, vehicle).1;
     let exclude = owner(world, vehicle);
-    [90.0, -90.0, 180.0, 0.0].into_iter().find_map(|turn| {
+    let usual = [90.0, -90.0, 180.0, 0.0]
+        .into_iter()
+        .map(|turn| (middle, reach, turn));
+    let rescue = damage::disabled(world, vehicle);
+    let extra = (0..if rescue { 24 } else { 0 }).map(|i| {
+        (
+            middle + Vec3::Z * SEAT_BELOW_CENTER,
+            reach + 96.0 * (i / 12) as f32,
+            30.0 * (i % 12) as f32,
+        )
+    });
+    usual.chain(extra).find_map(|(middle, reach, turn)| {
         let forward = math_iw4::angle_vectors([0.0, angles[1] + turn, 0.0]).0;
         let side = middle + Vec3::from_array(forward) * reach;
         let step = |start, end| {
@@ -1107,7 +1118,7 @@ fn exit_spot(world: &mut World, vehicle: u64, drop: f32) -> Option<Vec3> {
             )
         };
         let out = step(middle, side);
-        if out.startsolid != 0 || out.fraction < 1.0 {
+        if !rescue && (out.startsolid != 0 || out.fraction < 1.0) {
             return None;
         }
         let down = side - Vec3::Z * (half.z + drop);
@@ -1507,6 +1518,7 @@ pub(super) fn aim_camera(world: &mut World, id: u64) {
 
 pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> {
     if damage::disabled(world, id) {
+        damage::finish(world, id);
         return Ok(());
     }
     let Some(frame) = airframe(world, id).filter(Airframe::armed) else {

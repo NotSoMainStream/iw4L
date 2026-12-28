@@ -285,3 +285,83 @@ pub(super) fn fall(world: &mut World, id: u64) -> Option<physics::Motion> {
         notes: Vec::new(),
     })
 }
+
+pub(super) fn finish(world: &mut World, id: u64) {
+    let Some(frame) = airframe(world, id) else {
+        return;
+    };
+    let Some(impact) = frame.armor.and_then(|a| a.crash).and_then(|c| c.impact) else {
+        return;
+    };
+    let (origin, angles) = pose(world, id);
+    let air = matches!(impact, Impact::Air);
+    let at = if let Impact::Surface(point) = impact {
+        point
+    } else if air {
+        presence::tag_world(world, id, "tag_deathfx")
+            .map_or(origin, |(pos, _)| Vec3::from_array(pos))
+    } else {
+        physics::bounds(world, id).map_or(origin, |(center, half)| {
+            origin + rotated(center, angles) - Vec3::Z * (half.z - 12.0)
+        })
+    };
+    let name = match (frame.craft, air) {
+        (Some(Craft::Apache), true) => "explosions/aerial_explosion_apache_mp",
+        (Some(Craft::Apache), false) => "explosions/helicopter_explosion_apache",
+        (Some(Craft::BlackHawk), true) => "explosions/aerial_explosion_heli_large",
+        (Some(Craft::BlackHawk), false) => "explosions/helicopter_explosion",
+        _ => "explosions/aerial_explosion_littlebird_mp",
+    };
+    effect(world, at, name, "cobra_helicopter_crash");
+    let tick = world.step_request.as_ref().unwrap().tick;
+    crate::damage::apply_explosion_blast(
+        world,
+        tick,
+        &crate::damage::ExplosionBlast {
+            cone: None,
+            origin: at.to_array(),
+            radius: 300.0,
+            inner_damage: 250.0,
+            outer_damage: 10.0,
+            weapon: 0,
+            source: crate::DamageSource::Projectile(crate::ProjectileId(0)),
+            attacker: crate::ProjectileOwner::World,
+            killcam_entity_start_time: crate::level_time_ms(tick),
+        },
+    );
+    if let Some(client) = pilot_of(world, id) {
+        let spot = exit_spot(world, id, REMOVE_DROP);
+        release(world, client, spot);
+        let victim = crate::ClientId(client);
+        if spot.is_none() {
+            crate::damage::apply_script_hit(
+                world,
+                tick,
+                &crate::script::ScriptHit {
+                    piece: None,
+                    target: crate::script::HitTarget::Player(victim),
+                    amount: 99999,
+                    origin: origin.to_array(),
+                    attacker: None,
+                    attacker_entity: None,
+                    inflictor: None,
+                    means: "MOD_FALLING",
+                    weapon: 0,
+                    flags: 0,
+                    hitloc: 0,
+                },
+            );
+        } else if let Some(ps) = world.player_mut(victim) {
+            ps.velocity = ((Vec3::from_array(ps.origin) - origin)
+                .with_z(0.0)
+                .normalize_or_zero()
+                * 95.0)
+                .to_array();
+            let injury = (ps.health - 15).max(0);
+            if injury > 0 {
+                crate::script_player::finish_damage(world, victim, injury, None);
+            }
+        }
+    }
+    remove(world, id);
+}

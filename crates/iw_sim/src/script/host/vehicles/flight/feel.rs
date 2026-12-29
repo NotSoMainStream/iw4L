@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::{Mutex, PoisonError};
 
-pub const USAGE: &str = "helifeel [littlebird | apache | blackhawk] [on | off | reset | <setting> <value>] — show or change how a helicopter leans and swings; without a name, the one flown last (needs cheats)";
+pub const USAGE: &str = "helifeel [littlebird | apache | blackhawk] [stock | on | off | reset | <setting> <value>] — show or change how a helicopter leans and swings; without a name, the one flown last (needs cheats)";
 
 const NOSE_HOLD_SHARE: f32 = 0.65;
 const BANK_HOLD_SHARE: f32 = 0.95;
@@ -19,8 +19,15 @@ const SHAKE_SECONDS: f32 = 0.2;
 const SHAKE_RADIUS: f32 = 400.0;
 
 #[derive(Clone, Copy, Debug)]
+pub(super) enum Mode {
+    Stock,
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Feel {
-    on: bool,
+    pub(super) mode: Mode,
     follow: f32,
     settle: f32,
     lean: f32,
@@ -44,7 +51,7 @@ const NAMES: [&str; 3] = ["littlebird", "apache", "blackhawk"];
 
 const DEFAULTS: [Feel; 3] = [
     Feel {
-        on: true,
+        mode: Mode::On,
         follow: 3.0,
         settle: 0.6,
         lean: 34.0,
@@ -57,7 +64,7 @@ const DEFAULTS: [Feel; 3] = [
         thrust: 1.0,
     },
     Feel {
-        on: true,
+        mode: Mode::Stock,
         follow: 2.4,
         settle: 0.65,
         lean: 28.0,
@@ -70,7 +77,7 @@ const DEFAULTS: [Feel; 3] = [
         thrust: 0.8,
     },
     Feel {
-        on: true,
+        mode: Mode::On,
         follow: 2.0,
         settle: 0.7,
         lean: 24.0,
@@ -124,14 +131,18 @@ pub fn order(args: &[String]) -> Result<String, String> {
     let feel = &mut hangar.feels[craft];
     match args.as_slice() {
         [] => {}
-        ["on"] => feel.on = true,
-        ["off"] => feel.on = false,
+        ["stock"] if craft == Craft::Apache as usize => feel.mode = Mode::Stock,
+        ["on"] => feel.mode = Mode::On,
+        ["off"] => feel.mode = Mode::Off,
         ["reset"] => *feel = DEFAULTS[craft],
         [name, value] => {
             let (name, low, high, field) = SETTINGS
                 .into_iter()
                 .find(|(known, ..)| known.eq_ignore_ascii_case(name))
                 .ok_or(USAGE)?;
+            if matches!(feel.mode, Mode::Stock) && !matches!(name, "tilt" | "trail" | "shake") {
+                return Err("Use helifeel apache on to tune the custom flight model".into());
+            }
             *field(feel) = value
                 .parse()
                 .ok()
@@ -141,15 +152,24 @@ pub fn order(args: &[String]) -> Result<String, String> {
         _ => return Err(USAGE.into()),
     }
     let mut shown = *feel;
+    let state = match shown.mode {
+        Mode::Stock => {
+            return Ok(format!(
+                "apache stock   shake {}   trail {}   tilt {}",
+                shown.shake, shown.trail, shown.tilt
+            ));
+        }
+        Mode::On => "on",
+        Mode::Off => "off",
+    };
     let values = SETTINGS.map(|(name, .., field)| format!("{name} {}", field(&mut shown)));
-    let state = if shown.on { "on" } else { "off" };
     Ok(format!("{} {state}   {}", NAMES[craft], values.join("   ")))
 }
 
 pub(super) fn of(frame: &Airframe) -> Option<Feel> {
     let craft = frame.craft? as usize;
     let feel = HANGAR.lock().unwrap_or_else(PoisonError::into_inner).feels[craft];
-    feel.on.then_some(feel)
+    (!matches!(feel.mode, Mode::Off)).then_some(feel)
 }
 
 pub(super) fn boarded(frame: &Airframe) {

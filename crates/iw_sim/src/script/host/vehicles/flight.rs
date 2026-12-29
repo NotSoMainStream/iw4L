@@ -7,6 +7,7 @@ use crate::script::host::{audio, guidance, hud, natives, presence, turrets, weap
 use glam::Vec3;
 use playerstate_iw4::buttons;
 
+mod apache;
 pub(crate) mod damage;
 pub mod feel;
 pub(crate) mod gunner;
@@ -583,6 +584,14 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
         Some(Heli {
             owner: Some(client),
             velocity,
+            def_accel: if kind == Some(GUNSHIP) {
+                world
+                    .vehicle_accel(GUNSHIP_DEFINITION)
+                    .filter(|a| a.is_finite() && *a > 0.0)
+                    .unwrap_or(20.0 * MPH)
+            } else {
+                0.0
+            },
             engine: definition
                 .as_deref()
                 .and_then(|name| world.vehicle_engine(name))
@@ -1339,34 +1348,41 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     let feel = feel::of(&frame);
     let seconds = players::now_ms(world) as f32 / 1000.0;
 
-    if frame.view == View::Door {
-        let old = angles[1];
-        let wanted = stick.map_or(0.0, |s| s.yaw_input) * 65.0;
-        let step = YAW_LIMITS[1] * TICK_S;
-        angular[1] += (wanted - angular[1]).clamp(-step, step);
-        angles[1] = math_iw4::angle_subtract(old + angular[1] * TICK_S, 0.0);
-        if let Some(stick) = &mut stick {
-            stick.course = angles[1];
-        }
-    } else if let Some(yaw) = stick.and_then(|stick| stick.yaw) {
-        match feel {
-            Some(feel) => feel.swing_yaw(&mut angles[1], &mut angular[1], yaw),
-            None => turn(&mut angles[1], &mut angular[1], yaw, YAW_LIMITS),
-        }
-        if let Some(stick) = &mut stick {
-            stick.course = angles[1];
-        }
+    let stock = stick.is_some() && feel.is_some_and(|feel| matches!(feel.mode, feel::Mode::Stock));
+    let before = (angles, angular);
+    let (steered, push) = if let Some(input) = stick.filter(|_| stock) {
+        apache::fly(world, id, input, origin, &mut angles, &mut angular)
     } else {
-        angular[1] = 0.0;
-    }
-    let thrust = feel.map_or(1.0, |feel| feel.thrust);
-    let (steered, push) = steer(velocity, stick, thrust);
+        if frame.view == View::Door {
+            let old = angles[1];
+            let wanted = stick.map_or(0.0, |s| s.yaw_input) * 65.0;
+            let step = YAW_LIMITS[1] * TICK_S;
+            angular[1] += (wanted - angular[1]).clamp(-step, step);
+            angles[1] = math_iw4::angle_subtract(old + angular[1] * TICK_S, 0.0);
+            if let Some(stick) = &mut stick {
+                stick.course = angles[1];
+            }
+        } else if let Some(yaw) = stick.and_then(|stick| stick.yaw) {
+            match feel {
+                Some(feel) => feel.swing_yaw(&mut angles[1], &mut angular[1], yaw),
+                None => turn(&mut angles[1], &mut angular[1], yaw, YAW_LIMITS),
+            }
+            if let Some(stick) = &mut stick {
+                stick.course = angles[1];
+            }
+        } else {
+            angular[1] = 0.0;
+        }
+        let thrust = feel.map_or(1.0, |feel| feel.thrust);
+        steer(velocity, stick, thrust)
+    };
     velocity = steered;
+    let custom = feel.filter(|_| !stock);
     if start.z >= frame.ceiling {
         velocity.z = velocity.z.min(0.0);
     }
 
-    let drift = feel
+    let drift = custom
         .filter(|_| stick.is_some() && !frame.grounded)
         .map_or(Vec3::ZERO, |feel| feel.bob(seconds));
     let mut at = start;
@@ -1399,35 +1415,48 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
         left *= 1.0 - trace.fraction;
     }
 
-    let lean = if frame.grounded {
-        [0.0; 2]
+    let nose_down = stick.map_or(0.0, |stick| stick.nose_down);
+    let aimed = if !frame.grounded && nose_down > 0.0 {
+        let below = at - Vec3::Z * AIM_TILT_CLEARANCE;
+        nose_down * sweep_hull(world, at, below, half, exclude).fraction
     } else {
-        let mut lean = match feel {
-            Some(feel) => feel.lean(push, angles, angular[1]),
-            None => tilt(velocity, angles[1]),
-        };
-        let nose_down = stick.map_or(0.0, |stick| stick.nose_down);
-        if nose_down > 0.0 {
-            let below = at - Vec3::Z * AIM_TILT_CLEARANCE;
-            let room = sweep_hull(world, at, below, half, exclude).fraction;
-            let aimed = nose_down * room;
-            lean[0] = match feel {
-                Some(_) => (lean[0] + aimed).min(lean[0].max(MAX_AIM_TILT)),
-                None => lean[0].max(aimed),
-            };
-        }
-        lean
+        0.0
     };
-    match feel.filter(|_| !frame.grounded) {
-        Some(feel) => {
-            let [nose, _, roll] = feel.sway(seconds, push.pace);
-            feel.swing_nose(&mut angles[0], &mut angular[0], lean[0] + nose);
-            feel.swing_roll(&mut angles[2], &mut angular[2], lean[1] + roll);
+    if frame.grounded {
+        if stock {
+            for i in [0, 2] {
+                angles[i] = before.0[i];
+                angular[i] = before.1[i];
+            }
         }
-        None => {
-            turn(&mut angles[0], &mut angular[0], lean[0], PITCH_LIMITS);
-            turn(&mut angles[2], &mut angular[2], lean[1], ROLL_LIMITS);
+        turn(&mut angles[0], &mut angular[0], 0.0, PITCH_LIMITS);
+        turn(&mut angles[2], &mut angular[2], 0.0, ROLL_LIMITS);
+    } else if stock {
+        if aimed > 0.0 {
+            (angles[0], angular[0]) = (before.0[0], before.1[0]);
+            apache::aim(
+                &world.round_script.vehicles[&id],
+                steered,
+                aimed,
+                &mut angles,
+                &mut angular,
+            );
         }
+    } else if let Some(feel) = custom {
+        let lean = feel.lean(push, angles, angular[1]);
+        let [nose, _, roll] = feel.sway(seconds, push.pace);
+        let pitch = (lean[0] + aimed).min(lean[0].max(MAX_AIM_TILT));
+        feel.swing_nose(&mut angles[0], &mut angular[0], pitch + nose);
+        feel.swing_roll(&mut angles[2], &mut angular[2], lean[1] + roll);
+    } else {
+        let [pitch, roll] = tilt(velocity, angles[1]);
+        turn(
+            &mut angles[0],
+            &mut angular[0],
+            pitch.max(aimed),
+            PITCH_LIMITS,
+        );
+        turn(&mut angles[2], &mut angular[2], roll, ROLL_LIMITS);
     }
     frame.trail = feel.map_or(Vec3::ZERO, |feel| feel.trail(frame.trail, push.pull));
     let next = at - rotated(center, angles);

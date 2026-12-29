@@ -172,7 +172,10 @@ pub(crate) fn select_usables(world: &mut World) {
     };
     let clients: Vec<u32> = world.round_script.players.keys().copied().collect();
     let radius = if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
-        CAMPAIGN_USE_RADIUS
+        let radius = world.match_script.dvars.get("player_useradius");
+        radius
+            .and_then(|radius| radius.parse().ok())
+            .unwrap_or(CAMPAIGN_USE_RADIUS)
     } else {
         USE_RADIUS
     };

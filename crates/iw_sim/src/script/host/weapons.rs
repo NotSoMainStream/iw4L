@@ -105,9 +105,11 @@ pub(crate) fn launch(
     weapon: u32,
     start: [f32; 3],
     end: [f32; 3],
+    owner_velocity: [f32; 3],
 ) -> Result<Value, String> {
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    let projectile = crate::missile::magic_bullet(world, tick, owner, weapon, start, end)?;
+    let projectile =
+        crate::missile::magic_bullet(world, tick, owner, weapon, start, end, owner_velocity)?;
     let object = adopt(world, &projectile, "rocket")?;
     Ok(Value::Object(object))
 }
@@ -273,9 +275,12 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                     .player_client_of(value)
                     .map(ClientId)
                     .ok_or("MagicBullet owner is not a player")?,
+                None if world.round_script.profile == asset_core::RuntimeProfile::Campaign => {
+                    return campaign::launch_ownerless(world, weapon, start, end);
+                }
                 None => return Err("MagicBullet needs an owning player".into()),
             };
-            launch(world, owner, weapon, start, end)
+            launch(world, owner, weapon, start, end, [0.0; 3])
         },
         Method, "detonate" => |world, receiver, _| {
             let (_, id, number) = missile_of(world, receiver)?;
@@ -373,7 +378,9 @@ pub(crate) fn sync_engine_events(world: &mut World) {
     super::triggers::dispatch_grenade_touches(world);
     super::guidance::advance(world);
     super::turrets::advance(world);
+    campaign::raise_projectile_impacts(world);
     settle_projectiles(world, &notes);
+    items::follow_script(world);
     settle_items(world);
     super::vehicles::advance(world);
     super::spectators::advance(world);
@@ -623,10 +630,9 @@ fn settle_projectiles(world: &mut World, notes: &[WeaponNote]) {
                     );
                 }
                 if lingers {
-                    world
-                        .round_script
-                        .lingering
-                        .push((i64::from(now) + GRENADE_LINGER_MS, object));
+                    let runtime = &mut world.round_script;
+                    let linger = campaign::grenade_linger(runtime).unwrap_or(GRENADE_LINGER_MS);
+                    runtime.lingering.push((i64::from(now) + linger, object));
                 } else {
                     raise(world, receiver, "death", Vec::new());
                     world.round_script.request_delete(object);
@@ -649,4 +655,5 @@ fn settle_projectiles(world: &mut World, notes: &[WeaponNote]) {
         }
     }
 }
+mod campaign;
 pub(crate) mod items;

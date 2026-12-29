@@ -33,6 +33,7 @@ pub struct NativeRenderContext {
     diagnostics: Option<NativeTimingRecorder>,
     label: &'static str,
     encoder: Option<crate::resources::wgpu::CommandEncoder>,
+    recorded: CommandBatch,
 }
 
 impl NativeRenderContext {
@@ -46,6 +47,7 @@ impl NativeRenderContext {
             diagnostics,
             label,
             encoder: None,
+            recorded: CommandBatch::default(),
         }
     }
     pub fn with_encoder(
@@ -59,6 +61,7 @@ impl NativeRenderContext {
             diagnostics,
             label,
             encoder,
+            recorded: CommandBatch::default(),
         }
     }
     pub fn render_device(&self) -> &crate::contracts::device::NativeDevice {
@@ -77,7 +80,19 @@ impl NativeRenderContext {
                 })
         })
     }
-    pub fn into_encoder(self) -> Option<crate::resources::wgpu::CommandEncoder> {
+    pub fn split(&mut self) {
+        if let Some(encoder) = self.encoder.take() {
+            self.recorded.finish_encoder(encoder);
+        }
+    }
+    pub fn append(&mut self, commands: &mut CommandBatch) {
+        self.recorded.append(commands);
+    }
+    pub fn into_encoder(
+        mut self,
+        commands: &mut NativeCommands,
+    ) -> Option<crate::resources::wgpu::CommandEncoder> {
+        commands.0.append(&mut self.recorded);
         self.encoder
     }
 }

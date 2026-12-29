@@ -222,6 +222,7 @@ impl ColourPassRecorder<'_> {
             spot: spot_submit,
             ..
         } = shadow.record(&bindings, &source.geometry, skinned, sun_indirect, context);
+        context.split();
         perf::counter!(
             "spot_shadow_cache_hit",
             "iw4l.render",
@@ -344,6 +345,7 @@ impl ColourPassRecorder<'_> {
                 compacted,
                 ..colour_input
             };
+            let mut recorded = crate::resources::commands::CommandBatch::default();
             let output = super::portal_scene::PortalScene {
                 input: &colour_input,
                 target,
@@ -352,6 +354,7 @@ impl ColourPassRecorder<'_> {
                 retained_runs: &self.scratch.retained_pass_runs,
                 samples: view.msaa.samples(),
                 diagnostics,
+                recorded: &mut recorded,
             }
             .record(encoder, exec_frame, &mut resolve);
             if needs_floatz {
@@ -365,6 +368,8 @@ impl ColourPassRecorder<'_> {
                 span.end(encoder);
             }
             gpu_span.end(encoder);
+            context.append(&mut recorded);
+            context.split();
             if resolve_failures > 0 {
                 refused_draws = refused_draws.saturating_add(resolve_failures);
             }

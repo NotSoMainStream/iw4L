@@ -9,6 +9,8 @@ pub struct SimBrush {
     pub plane_surface_flags: Vec<u32>,
 
     pub glass_encoded: u16,
+
+    pub bounds: clipmap_iw4::trace::BrushBounds,
 }
 
 impl clipmap_iw4::BrushView for SimBrush {
@@ -23,6 +25,9 @@ impl clipmap_iw4::BrushView for SimBrush {
     }
     fn glass_encoded(&self) -> u16 {
         self.glass_encoded
+    }
+    fn bounds(&self) -> &clipmap_iw4::trace::BrushBounds {
+        &self.bounds
     }
 }
 

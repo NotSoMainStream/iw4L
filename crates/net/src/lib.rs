@@ -33,6 +33,7 @@ pub use authority::runtime::{
     PendingAcks, PendingAuthorityInput, PendingStepResult, ServerTick, ServerTickData,
     authority_bookkeeping, authority_should_tick,
 };
+pub use authority::slot::AuthoritySlot;
 pub use client::frame_clock::{FrameClock, GameActive};
 pub use client::input::{
     ClientActionInput, KEY_FRAME_MSEC_MAX, LookState, build_usercmd, frame_time_msec,

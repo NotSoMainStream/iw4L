@@ -54,6 +54,12 @@ macro_rules! hud_assets {
             compass: $s.session.session_compass.as_ref(),
             ui_images: $s.session.active_ui_images.as_ref(),
             player_data: Some($s.session.local_player_data.get()),
+            scene_models: $s.frontend.prepared_scene_models.as_ref().map(|m| m.get()),
+            projectiles: $s
+                .session
+                .prepared_model_content
+                .as_ref()
+                .map(|m| &m.get().projectiles),
         }
     };
 }
@@ -120,7 +126,8 @@ pub(crate) fn pre_update(s: &mut EngineState, has_shell_common: bool) {
 
 pub(crate) fn fixed_update(s: &mut EngineState) {
     net::schedule::fixed_begin_and_advance(&s.frame, &mut s.net);
-    bots::fixed_think(&s.frame, &mut s.net, &mut s.bots);
+    let clock = s.net.authority_clock;
+    bots::fixed_think(&s.frame, &mut s.net, &mut s.bots, clock);
     net::schedule::fixed_step_and_fanout(&mut s.frame, &mut s.net);
     replay::fixed_record_server_tick(&s.frame, &s.net, &mut s.replay);
     net::schedule::fixed_bookkeeping(&s.frame, &mut s.net);
@@ -153,6 +160,10 @@ pub(crate) fn update(s: &mut EngineState) {
     s.flush_net_entity_events();
     audio::update_predict_audio(&s.frame, &s.net, &mut s.audio);
     net::schedule::update_send(&s.frame, &mut s.net);
+    if let Some(clock) = net::schedule::update_early_step(&s.frame, &mut s.net) {
+        bots::fixed_think(&s.frame, &mut s.net, &mut s.bots, clock);
+        net::schedule::update_start_early_step(&s.frame, &mut s.net, clock);
+    }
 
     // Present: wake, admission, physics, camera, HUD, FPV
     {
@@ -356,7 +367,13 @@ pub(crate) fn update(s: &mut EngineState) {
     render_frontend::schedule::update_sun_shadow_frame(&s.frame, &mut s.frontend, &mut s.scene);
     if s.frame.in_match() {
         let aa = anim_assets!(s);
-        script_model::run_script_model_pose_and_commit(&mut s.scene, &s.net, &mut s.anim, aa);
+        script_model::run_script_model_pose_and_commit(
+            &s.frame,
+            &mut s.scene,
+            &s.net,
+            &mut s.anim,
+            aa,
+        );
     }
     hud::update_overhead_posed_players(&s.frame, &s.anim, &s.net, &mut s.hud);
     {

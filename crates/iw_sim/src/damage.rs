@@ -500,6 +500,9 @@ fn radius_player_attempts(world: &SimWorld, blast: &ExplosionBlast) -> Vec<(Clie
         return intents;
     }
     for target in radius_player_candidates(world, blast.origin, blast.radius) {
+        if blast.attacker.client() == Some(target) && world.is_piloting(target) {
+            continue;
+        }
         let Some(_) = world.client_meta(target) else {
             continue;
         };

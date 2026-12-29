@@ -21,6 +21,8 @@ pub struct WeaponCombatFx {
 
     pub tracer_hint: Option<String>,
 
+    pub impacts: Option<Box<crate::OwnedFxImpactTable>>,
+
     pub namespace: crate::FamilyId,
 
     pub last_shot_eject_pair_authored: bool,
@@ -46,6 +48,7 @@ impl WeaponCombatFx {
             explosion_hint: None,
             tracer: AssetEdge::Absent,
             tracer_hint: None,
+            impacts: None,
             last_shot_eject_pair_authored: false,
         }
     }

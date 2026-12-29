@@ -920,9 +920,16 @@ fn tracer_material_name(
         return Some(name);
     }
 
+    if let Some(name) = materials.missing_material_name(slot) {
+        return Some(name.to_owned());
+    }
+
     let Ok(fastfile_iw4::ZonePtr::Offset(target)) = s.ptr_at(slot, 0) else {
         return None;
     };
+    if let Some(name) = materials.missing_material_name(target) {
+        return Some(name.to_owned());
+    }
     if let Some(name) = materials
         .material_index(target)
         .and_then(|i| materials.materials.get(i.get()))

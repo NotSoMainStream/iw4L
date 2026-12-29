@@ -74,6 +74,7 @@ impl Default for NativeRegistry {
         super::controls::register(&mut registry);
         super::client_effects::register(&mut registry);
         super::guidance::register(&mut registry);
+        super::targets::register(&mut registry);
         super::turrets::register(&mut registry);
         super::triggers::register(&mut registry);
         super::spectators::register(&mut registry);

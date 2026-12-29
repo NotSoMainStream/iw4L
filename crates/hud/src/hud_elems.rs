@@ -80,6 +80,14 @@ pub(crate) fn resolve_directive(
     if let Some(label) = input.binding_keys.get(command) {
         return Some(label.clone());
     }
+    let same = match command {
+        "+speed_throw" => "+toggleads_throw",
+        "+toggleads_throw" => "+speed_throw",
+        _ => command,
+    };
+    if let Some(label) = input.binding_keys.get(same) {
+        return Some(label.clone());
+    }
     if matches!(command, "+activate" | "+usereload")
         && let Some(letter) = input.use_key.as_deref()
     {
@@ -200,6 +208,7 @@ pub(crate) struct HudElemDisplay<'w> {
     strings: Option<&'w assets::SessionPresentation>,
     cg_clock: &'w FrameClock,
     hud_images: HudImageLoader<'w>,
+    models: crate::weapon_icons::Models<'w>,
     pass: &'w mut HudTessPass,
     sound_latch: &'w mut crate::hudelem::HudElemSoundLatch,
     ui_sound: &'w mut Vec<UiPlaySound>,
@@ -289,11 +298,66 @@ impl HudElemDisplay<'_> {
                     );
                     continue;
                 };
+                if material == sim::weapon_panel::MATERIAL {
+                    let _ = self
+                        .hud_images
+                        .load(crate::images::HUD_CHROME_NAMESPACE, "white");
+                    let placed =
+                        hud_elem_placement(surface.placement(), elem, cg_time, 0.0, font_height);
+                    let color = face_color(color);
+                    crate::weapon_panel::draw(
+                        cmds,
+                        &placed,
+                        elem.value,
+                        color,
+                        provenance,
+                        self.hud_images.cache,
+                        self.models,
+                    );
+                    continue;
+                }
+                if let Some(channel) = sim::flight_hmd::MATERIALS
+                    .iter()
+                    .position(|name| *name == material)
+                {
+                    let _ = self
+                        .hud_images
+                        .load(crate::images::HUD_CHROME_NAMESPACE, "white");
+                    let font_name = crate::font_overlay::HUD_SMALL_FONT;
+                    let font = catalog.font(font_name).filter(|font| {
+                        let material = asset_core::AssetRef::bare_name(&font.material);
+                        self.hud_images
+                            .load(crate::images::HUD_CHROME_NAMESPACE, material)
+                            .is_some()
+                    });
+                    if let Some(font) = font {
+                        fonts.insert(font_name.to_owned(), font);
+                    }
+                    let placed =
+                        hud_elem_placement(surface.placement(), elem, cg_time, 0.0, font_height);
+                    crate::flight_hmd::draw(
+                        cmds,
+                        &placed,
+                        channel,
+                        elem.value as u32,
+                        face_color(color),
+                        font,
+                        provenance,
+                    );
+                    continue;
+                }
                 let (material_namespace, material) = match asset_core::AssetKey::parse(material) {
                     Ok(key) if key.kind == asset_core::AssetKind::Material => {
                         (key.namespace, key.name)
                     }
                     _ => (crate::images::HUD_CHROME_NAMESPACE, material.to_owned()),
+                };
+                let (material, [half_s, half_t]) = if material == sim::REMOTE_SIGHT {
+                    let (overlay, [width, height]) = crate::weaponbar::REMOTE_CHOPPER_OVERLAY;
+                    let half = [elem.width as f32 / width, elem.height as f32 / height];
+                    (overlay.to_owned(), half.map(|side| side * 0.5))
+                } else {
+                    (material, [0.5; 2])
                 };
                 if self
                     .hud_images
@@ -330,10 +394,10 @@ impl HudElemDisplay<'_> {
                     y: placed.y,
                     w: placed.w,
                     h: placed.h,
-                    s0: 0.0,
-                    t0: 0.0,
-                    s1: 1.0,
-                    t1: 1.0,
+                    s0: 0.5 - half_s,
+                    t0: 0.5 - half_t,
+                    s1: 0.5 + half_s,
+                    t1: 0.5 + half_t,
                     color: face_color(color),
                     material,
                     op: Draw2dOp::StretchPic,
@@ -496,6 +560,10 @@ pub(crate) fn update_hud_elems(
         hud_images: HudImageLoader {
             cache: &mut hud.images,
             gpu: HudGpuAccess::from_scene(scene),
+        },
+        models: crate::weapon_icons::Models {
+            scene: assets.scene_models,
+            projectiles: assets.projectiles,
         },
         pass: &mut hud.pass,
         sound_latch: &mut hud.hudelem_sound_latch,

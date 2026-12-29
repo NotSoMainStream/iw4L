@@ -152,6 +152,7 @@ pub(crate) fn magic_bullet(
     weapon: u32,
     start: [f32; 3],
     end: [f32; 3],
+    owner_velocity: [f32; 3],
 ) -> Result<ProjectileState, String> {
     let combat = world
         .combat_facts_for(weapon)
@@ -175,7 +176,7 @@ pub(crate) fn magic_bullet(
         aim_spread_scale: 0.0,
         perks0: 0,
         combat_seed: world.combat_rng_mut().next_u32(),
-        owner_velocity: [0.0; 3],
+        owner_velocity,
         spread_degrees: 0.0,
     };
     let launched = match fire_weapon_kind(combat.weap_type, combat.weap_class) {
@@ -196,7 +197,7 @@ pub(crate) fn magic_bullet(
                     tick,
                     origin: start,
                     angles: shot.angles,
-                    owner_velocity: [0.0; 3],
+                    owner_velocity,
                     combat_seed: shot.combat_seed,
                 },
                 launch,

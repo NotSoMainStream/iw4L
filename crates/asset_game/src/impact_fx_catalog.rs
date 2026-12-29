@@ -4,13 +4,13 @@ use fx_iw4::{
     FX_SURF_TYPE_FLESH,
 };
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxImpactEntry {
     pub nonflesh: [String; FX_IMPACT_NONFLESH_COUNT],
     pub flesh: [String; FX_IMPACT_FLESH_COUNT],
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxImpactTable {
     pub namespace: crate::FamilyId,
     pub name: String,
@@ -47,6 +47,23 @@ impl OwnedFxImpactTable {
             entry.nonflesh[surf_type].as_str()
         };
         (!name.is_empty()).then(|| crate::FxName::new(self.namespace(), name))
+    }
+
+    pub fn effects(&self) -> impl Iterator<Item = crate::FxName<'_>> {
+        self.entries
+            .iter()
+            .flat_map(|entry| entry.nonflesh.iter().chain(&entry.flesh))
+            .filter(|name| !name.is_empty())
+            .map(|name| crate::FxName::new(self.namespace, name))
+    }
+
+    pub fn keep_impact(&mut self, impact_type: i32) {
+        let kept = [false, true].map(|exit| self.impact_row(impact_type, exit));
+        for (row, entry) in self.entries.iter_mut().enumerate() {
+            if !kept.contains(&Some(row)) {
+                *entry = Default::default();
+            }
+        }
     }
 }
 

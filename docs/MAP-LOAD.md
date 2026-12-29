@@ -72,7 +72,8 @@ Installing it is `session::match_apply`. Preflight builds a `MatchInstallPlan` â
 and publishes nothing until it hands one over. Commit publishes it, boots the
 sim and writes `MatchInstalled`. The authority then prepares bot navigation on
 `load_pool()` from a world snapshot; it reports `BotNavigationReady` with the
-world generation. Session owns readiness policy: dedicated advancement needs
+world generation. Campaign and Spec Ops levels skip it until a bot is added.
+Session owns readiness policy: dedicated advancement needs
 navigation; listen advancement also needs rendering unless headless. Graphical
 presentation and admission require generation-matched rendering and audio;
 headless policy bypasses those presentation services.

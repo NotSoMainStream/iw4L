@@ -3,6 +3,7 @@ use glam::Vec2;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Arrival {
+    approach: Option<(u64, [f32; 3])>,
     run_to: Option<RunTo>,
     last_run_to: Option<goals::Goal>,
     run_to_flag: i32,
@@ -126,6 +127,43 @@ pub(super) fn clear(actor: &mut Actor) {
         actor.move_mode = 0;
     }
 }
+pub(super) fn notify_approach(world: &mut World, id: u64) -> Result<(), String> {
+    let runtime = &mut world.round_script;
+    let actor = &runtime.actors[&id];
+    if actor.species != Species::Human || actor.arrival.active() {
+        return Ok(());
+    }
+    let (Some(serial), Some(end)) = (actor.anim_script_thread, actor.navigation.end()) else {
+        return Ok(());
+    };
+    if actor.arrival.approach == Some((serial, end))
+        || runtime.object_field(id, "requestarrivalnotify") != Value::Int(1)
+    {
+        return Ok(());
+    }
+    let at = origin(world, id)?;
+    let actor = world.round_script.actors.get_mut(&id).unwrap();
+    let Some(direction) = actor
+        .navigation
+        .remaining_points()
+        .iter()
+        .rev()
+        .copied()
+        .chain([at])
+        .find_map(|p| Vec2::new(end[0] - p[0], end[1] - p[1]).try_normalize())
+    else {
+        return Ok(());
+    };
+    actor.arrival.approach = Some((serial, end));
+    crate::script::runtime::raise(
+        world,
+        Value::Object(id),
+        "cover_approach",
+        vec![Value::Vector([direction.x, direction.y, 0.])],
+    );
+    Ok(())
+}
+
 fn run_to(world: &mut World, id: u64, at: [f32; 3]) -> Result<(), String> {
     if !at.into_iter().all(f32::is_finite) {
         return Err("SetRunToPos position must be finite".into());

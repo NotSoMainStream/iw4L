@@ -82,6 +82,11 @@ impl AuthorityClock {
         self.tick = self.tick.wrapping_add(1);
         self.tick
     }
+
+    pub fn next(mut self) -> Self {
+        self.advance();
+        self
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

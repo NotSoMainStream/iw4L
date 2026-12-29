@@ -282,6 +282,7 @@ pub fn launch(
             plan.performance
         );
     }
+    record_session(&artifacts, &mode);
     match mode {
         LaunchMode::Menu => {
             run_menu(games, artifacts, cheats, &steam);
@@ -293,6 +294,40 @@ pub fn launch(
             zone_override,
         } => run_play(games, artifacts, name, zone_override),
     }
+}
+
+fn record_session(artifacts: &std::path::Path, mode: &LaunchMode) {
+    const KEPT: usize = 20;
+    const SUFFIX: &str = ".play.tsv";
+    let build = option_env!("IW4L_BUILD_GIT_SHA").unwrap_or("unknown");
+    if let Some(path) = std::env::var_os("IW4L_PROBE").filter(|path| !path.is_empty()) {
+        sim::script::host::probe::record(path.into(), build, true);
+        return;
+    }
+    if std::env::var_os("IW4L_LOG").is_some()
+        || !matches!(mode, LaunchMode::Menu | LaunchMode::Map(_))
+    {
+        return;
+    }
+    let Some(stem) = diag::log_path().and_then(|log| log.file_stem().map(|stem| stem.to_owned()))
+    else {
+        return;
+    };
+    let folder = artifacts.join("logs");
+    let mut old: Vec<_> = std::fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(SUFFIX))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    old.sort();
+    let surplus = (old.len() + 1).saturating_sub(KEPT);
+    for (_, path) in old.into_iter().take(surplus) {
+        let _ = std::fs::remove_file(path);
+    }
+    let name = format!("{}{SUFFIX}", stem.to_string_lossy());
+    sim::script::host::probe::record(folder.join(name), build, false);
 }
 
 fn mw2_not_found(games: &asset_transport::GamesRoot, steam: &desktop::SteamProbe) -> String {
@@ -683,13 +718,14 @@ fn run_map(
     }
     state.net.master_launch_intent = master_intent;
     let dedicated = config.role == Role::Dedicated;
-    if dedicated {
+    let headless = dedicated || (config.role == Role::Listen && perf::switch("IW4L_HEADLESS"));
+    if headless {
         state.frame.headless = true;
     }
     crate::engine_state::init_default_runtime(
         &mut state,
         WindowPlugin {
-            primary_window: (!dedicated).then(|| Window {
+            primary_window: (!headless).then(|| Window {
                 title: match config.role {
                     Role::Replay => format!("iw4l — play {}", config.zone),
                     Role::Listen | Role::Dedicated => format!("iw4l — {}", config.zone),
@@ -755,7 +791,7 @@ fn run_map(
         Role::Listen | Role::Dedicated => add_runtime_plugins(&mut state),
         Role::Client => add_runtime_plugins_with_role(&mut state, frame::RuntimeRole::Client),
     }
-    if !dedicated {
+    if !headless {
         register_shell_common_systems(&mut state);
     }
     state.session.scope_control.begin_load();

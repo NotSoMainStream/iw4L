@@ -197,6 +197,7 @@ pub fn update(
     collide_parallel: impl FnOnce(&[PendingCollide], &mut HashMap<u16, Option<FxElemMotionResult>>),
 ) {
     host.iterator_count = begin_iterating_over_effects_exclusive(host.iterator_count);
+    host.camera_origin = Some(camera_origin);
 
     let start = host.first_active_effect as u32;
     let end = host.first_new_effect as u32;

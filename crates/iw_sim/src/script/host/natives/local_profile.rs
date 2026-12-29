@@ -50,6 +50,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 return Ok(Value::Undefined);
             }
             let name = string(args, 0)?;
+            if let Some(text) = world.local_profile.get_text(&name) {
+                return Ok(Value::string(&text));
+            }
             world
                 .local_profile
                 .get_int(&name)
@@ -68,6 +71,14 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 return Err("setlocalplayerprofiledata expects at least two arguments".into());
             }
             let name = string(args, 0)?;
+            if world.local_profile.get_text(&name).is_some() {
+                let text = string(args, 1)?;
+                return if world.local_profile.set_text(&name, &text) {
+                    Ok(Value::Undefined)
+                } else {
+                    Err(format!("{name} takes at most 50 digits"))
+                };
+            }
             if world.local_profile.get_int(&name).is_none() {
                 return Err(format!("unknown local player profile field {name}"));
             }

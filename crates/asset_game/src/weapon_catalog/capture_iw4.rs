@@ -1,4 +1,5 @@
 use super::*;
+use asset_core::AssetRef;
 
 impl WeaponCatalog {
     pub fn capture(&mut self, stream: &ZoneStream<'_>) {
@@ -49,29 +50,31 @@ impl WeaponCatalog {
             .gun_xmodel_name
             .and_then(|ptr| stream.cstr(ptr).ok())
             .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+            .map(|name| AssetRef::bare_name(name).to_owned());
         let hand_xmodel = geometry
             .hand_xmodel_name
             .and_then(|ptr| stream.cstr(ptr).ok())
             .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+            .map(|name| AssetRef::bare_name(name).to_owned());
         let clip_model = geometry
             .clip_model_name
             .and_then(|ptr| stream.cstr(ptr).ok())
             .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+            .map(|name| AssetRef::bare_name(name).to_owned());
         let world_model = geometry
             .world_model_name
             .and_then(|ptr| stream.cstr(ptr).ok())
             .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+            .map(|name| AssetRef::bare_name(name).to_owned());
         let camo = |names: &[Option<Ptr>; 16]| {
             let mut models = Vec::new();
             let mut invalid = Vec::new();
             for slot in 1..16u8 {
                 if let Some(ptr) = names[usize::from(slot)] {
                     match stream.cstr(ptr) {
-                        Ok(name) if !name.is_empty() => models.push((slot, name.to_owned())),
+                        Ok(name) if !name.is_empty() => {
+                            models.push((slot, AssetRef::bare_name(name).to_owned()))
+                        }
                         Ok(_) => invalid.push(slot),
                         Err(_) => invalid.push(slot),
                     }
@@ -194,12 +197,12 @@ impl WeaponCatalog {
                 .knife_model_name
                 .and_then(|ptr| stream.cstr(ptr).ok())
                 .filter(|name| !name.is_empty())
-                .map(str::to_owned),
+                .map(|name| AssetRef::bare_name(name).to_owned()),
             world_knife_xmodel: geometry
                 .world_knife_model_name
                 .and_then(|ptr| stream.cstr(ptr).ok())
                 .filter(|name| !name.is_empty())
-                .map(str::to_owned),
+                .map(|name| AssetRef::bare_name(name).to_owned()),
             dual_wield_weapon: None,
             sz_xanims,
             sz_xanims_right,

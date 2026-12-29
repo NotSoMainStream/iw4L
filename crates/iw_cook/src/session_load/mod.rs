@@ -20,8 +20,11 @@ use asset_world::{ClipCollision, WorldDraw};
 
 pub use asset_world::WorldDrawPolicy;
 
+mod addon;
 mod atlas_worlds;
 mod characters;
+mod cockpits;
+mod lent_helicopter;
 mod multiplayer;
 mod region;
 pub use atlas_worlds::AtlasLoad;

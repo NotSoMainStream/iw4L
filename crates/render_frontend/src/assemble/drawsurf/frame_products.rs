@@ -573,6 +573,7 @@ impl ProductListWriter<'_> {
         scene: Option<&crate::prepare::scene::world::WorldScene>,
         gfx: Option<&crate::scene::GfxScene>,
         world_run_surfs: &[u16],
+        receivers: &mut Option<super::dlight_receivers::StaticReceivers>,
         policy: ProductTechniquePolicy<'_>,
     ) {
         let light = &mut *self.product;
@@ -581,6 +582,19 @@ impl ProductListWriter<'_> {
         if inputs.primary_lights.len() <= inputs.map_light_n {
             return;
         }
+        let root = colour.camera_static.as_ref().zip(scene);
+        if let Some((root, scene)) = root
+            && !receivers
+                .as_ref()
+                .is_some_and(|rows| rows.matches(root, scene))
+        {
+            *receivers = Some(super::dlight_receivers::StaticReceivers::new(
+                root,
+                scene,
+                world_run_surfs,
+            ));
+        }
+        let mut lit = Vec::new();
         for (i, dlight) in inputs
             .primary_lights
             .iter()
@@ -590,19 +604,26 @@ impl ProductListWriter<'_> {
             let Ok(index) = u8::try_from(i) else {
                 continue;
             };
-            for draw in colour.camera_items() {
-                if super::dlight_receivers::dlight_receiver_keep(
+            if let (Some(_), Some(rows)) = (root, receivers.as_ref()) {
+                rows.lit(dlight.origin, dlight.radius, &mut lit);
+            }
+            let resident = root
+                .into_iter()
+                .flat_map(|(root, _)| lit.iter().map(|&draw| &root.ordered_draws[draw as usize]));
+            let dynamic = colour.ordered_draws.iter().filter(|draw| {
+                super::dlight_receivers::dlight_receiver_keep(
                     draw,
                     dlight.origin,
                     dlight.radius,
                     scene,
                     gfx,
                     world_run_surfs,
-                ) {
-                    let mut row = *draw;
-                    row.key = super::with_scene_light_index(draw.key, index);
-                    light.ordered_draws.push(row);
-                }
+                )
+            });
+            for draw in render_gpu::contracts::merge_camera_draws(resident, dynamic) {
+                let mut row = *draw;
+                row.key = super::with_scene_light_index(draw.key, index);
+                light.ordered_draws.push(row);
             }
         }
         self.fill(
@@ -629,29 +650,33 @@ pub(crate) fn frame_product_kind_for_camera_region(region: Option<u8>) -> Option
 fn merge_draw_lanes<'a>(
     out: &mut Vec<RetainedDrawItem>,
     static_rows: impl ExactSizeIterator<Item = &'a RetainedDrawItem>,
+    brushes: &'a [RetainedDrawItem],
     xmodel: &'a [RetainedDrawItem],
     fx: &'a [RetainedDrawItem],
 ) {
     out.clear();
-    out.reserve(static_rows.len() + xmodel.len() + fx.len());
+    out.reserve(static_rows.len() + brushes.len() + xmodel.len() + fx.len());
     let mut static_rows = static_rows.peekable();
+    let mut brushes = brushes.iter().peekable();
     let mut xmodel = xmodel.iter().peekable();
     let mut fx = fx.iter().peekable();
     while let Some(next) = next_merge_lane([
         static_rows.peek().copied(),
+        brushes.peek().copied(),
         xmodel.peek().copied(),
         fx.peek().copied(),
     ]) {
         let item = match next {
             0 => static_rows.next(),
-            1 => xmodel.next(),
+            1 => brushes.next(),
+            2 => xmodel.next(),
             _ => fx.next(),
         };
         out.push(*item.expect("selected merge lane is nonempty"));
     }
 }
 
-fn next_merge_lane(lanes: [Option<&RetainedDrawItem>; 3]) -> Option<usize> {
+fn next_merge_lane(lanes: [Option<&RetainedDrawItem>; 4]) -> Option<usize> {
     let mut next: Option<(usize, (u64, u32))> = None;
     for (lane_index, item) in lanes.into_iter().enumerate() {
         let Some(item) = item else { continue };
@@ -818,6 +843,7 @@ pub struct CameraProducts {
     colour_persist: ProductCompaction,
     emissive_persist: ProductCompaction,
     light_persist: ProductCompaction,
+    light_receivers: Option<super::dlight_receivers::StaticReceivers>,
     resident_colour: Option<Arc<FrameProduct>>,
     resident_emissive: Option<Arc<FrameProduct>>,
 }
@@ -832,6 +858,7 @@ impl Default for CameraProducts {
             colour_persist: ProductCompaction::default(),
             emissive_persist: ProductCompaction::default(),
             light_persist: ProductCompaction::default(),
+            light_receivers: None,
             resident_colour: None,
             resident_emissive: None,
         }
@@ -1487,6 +1514,8 @@ fn execute_camera_products(
     );
     let composition_digest = content_digest([
         static_digest,
+        retained.brushes.membership_revision,
+        retained.picked.membership_revision,
         xmodel_lane.membership_revision,
         fx_lane.membership_revision,
     ]);
@@ -1498,11 +1527,17 @@ fn execute_camera_products(
         colour_persist,
         emissive_persist,
         light_persist,
+        light_receivers,
         resident_colour,
         resident_emissive,
     } = camera_products;
     let previous = &published.banks[published.published];
-    let payload = [xmodel_lane.payload_revision, fx_lane.payload_revision];
+    let payload = [
+        retained.brushes.payload_revision,
+        retained.picked.payload_revision,
+        xmodel_lane.payload_revision,
+        fx_lane.payload_revision,
+    ];
     let colour_policy = ProductTechniquePolicy {
         base: draw_method.tech_type(),
         light_types,
@@ -1603,13 +1638,15 @@ fn execute_camera_products(
         distortion.begin_fill(COLOUR_MISSING);
         merge_draw_lanes(
             &mut colour.ordered_draws,
-            std::iter::empty(),
+            retained.picked.colour.iter(),
+            &retained.brushes.colour,
             &xmodel_lane.colour,
             &fx_lane.colour,
         );
         merge_draw_lanes(
             &mut emissive.ordered_draws,
-            std::iter::empty(),
+            retained.picked.emissive.iter(),
+            &retained.brushes.emissive,
             &xmodel_lane.emissive,
             &fx_lane.emissive,
         );
@@ -1653,7 +1690,7 @@ fn execute_camera_products(
             {
                 product.code_sampler_mask |= root.code_sampler_mask;
                 product.has_codemesh |= root.has_codemesh;
-                product.world_geometry_id = root.world_geometry_id;
+                super::list::mix_content_id(&mut product.world_geometry_id, root.world_geometry_id);
                 product
                     .material_refusals
                     .extend_from_slice(&root.material_refusals);
@@ -1667,6 +1704,7 @@ fn execute_camera_products(
                 merge_draw_lanes(
                     &mut distortion.ordered_draws,
                     retained.camera_rows(FrameProductKind::Distortion),
+                    retained.brushes.items(),
                     &xmodel_lane.distortion,
                     &fx_lane.distortion,
                 );
@@ -1700,6 +1738,7 @@ fn execute_camera_products(
         scene,
         gfx.map(|g| &g.scene),
         world_run_surfs,
+        light_receivers,
         ProductTechniquePolicy {
             base: draw_method.tech_type(),
             light_types: light_types_owned.as_slice(),
@@ -1748,6 +1787,8 @@ pub fn publish_frame_products(
     frame.set_world_run_surfs(world_run_surfs);
     let bank = Arc::get_mut(&mut frame.banks[frame.write]).expect("unique write bank");
     bank.camera_payload_revision = [
+        retained.brushes.payload_revision,
+        retained.picked.payload_revision,
         frontend.xmodel_draw_lane.payload_revision,
         frontend.fx_draw_lane.payload_revision,
     ];

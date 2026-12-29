@@ -21,19 +21,67 @@ pub(super) fn dynamic(world: &mut World, _: &Value, args: &[Value]) -> Result<Va
     let classname = string(args, 0)?;
     let origin = vector(args, 1)?;
     let weaponinfo = string(args, 2)?;
+    create(world, &classname, origin, &weaponinfo, None).map(Value::Object)
+}
+
+fn create(
+    world: &mut World,
+    classname: &str,
+    origin: [f32; 3],
+    weaponinfo: &str,
+    model: Option<&str>,
+) -> Result<u64, String> {
     let id = {
         let runtime = &mut world.round_script;
-        let id = runtime.create_entity(EntityKind::Spawned, &classname)?;
+        let id = runtime.create_entity(EntityKind::Spawned, classname)?;
         runtime.set_object_field(id, "origin", Value::Vector(origin));
         runtime.set_object_field(id, "angles", Value::Vector([0.; 3]));
-        runtime.set_object_field(id, "weaponinfo", Value::string(&weaponinfo));
+        runtime.set_object_field(id, "weaponinfo", Value::string(weaponinfo));
+        if let Some(model) = model {
+            runtime.set_object_field(id, "model", Value::string(model));
+        }
         id
     };
     if let Err(error) = install(world, id) {
         world.round_script.delete_entity(id);
         return Err(error);
     }
-    Ok(Value::Object(id))
+    Ok(id)
+}
+
+pub(crate) fn mount(
+    world: &mut World,
+    carrier: u64,
+    tag: &str,
+    weapon: &str,
+    model: &str,
+) -> Result<u64, String> {
+    let (origin, _) = super::super::presence::tag_world(world, carrier, tag)
+        .ok_or_else(|| format!("vehicle has no {tag}"))?;
+    let id = create(world, "misc_turret", origin, weapon, Some(model))?;
+    set_body(
+        world,
+        id,
+        crate::EntityBodyBounds {
+            midpoint: [0.; 3],
+            half_size: [1.; 3],
+            contents: 0,
+        },
+    )?;
+    let runtime = &mut world.round_script;
+    let entity = runtime.entities.get_mut(&id).unwrap();
+    entity.solid = false;
+    entity.can_damage = false;
+    entity.linked_to = Some(super::super::entities::Link {
+        parent: carrier,
+        origin: [0.; 3],
+        angles: [0.; 3],
+        tag: Some(tag.into()),
+        scripted_parent: None,
+        blend: None,
+    });
+    runtime.engine.turrets.get_mut(&id).unwrap().operable = false;
+    Ok(id)
 }
 
 fn install(world: &mut World, object: u64) -> Result<(), String> {

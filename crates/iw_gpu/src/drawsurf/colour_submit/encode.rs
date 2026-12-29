@@ -267,7 +267,8 @@ fn record_colour_run<'a>(
         };
     }
 
-    for draw in draws {
+    let mut draws = draws.into_iter();
+    while let Some(draw) = draws.next() {
         let Some(gpu_pipeline) = input.registry.ready(draw.pipeline) else {
             result.refused_draws = result.refused_draws.saturating_add(1);
             result.encode_not_ready = result.encode_not_ready.saturating_add(1);
@@ -376,6 +377,15 @@ fn record_colour_run<'a>(
             issue_indirect(&mut pass, indirect_args, input.compacted, done);
         }
         result.indexed = result.indexed.saturating_add(1);
+        let rest = input
+            .compacted
+            .filter(|_| draw.tess != ExactTessBind::World)
+            .map_or(0, |view| view.draws_after(slot));
+        if rest > 0 {
+            draws.nth(rest as usize - 1);
+            batch.extend(rest);
+            result.indexed = result.indexed.saturating_add(rest);
+        }
     }
     issue_indirect_batch!();
     drop(pass);

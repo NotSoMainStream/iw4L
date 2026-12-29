@@ -34,6 +34,26 @@ pub(super) fn direct_supported_settled(
         && supported_target_settled(world, id, from, to).is_some()
 }
 
+pub(super) fn landing(world: &World, id: u64, goal: &goals::Goal) -> [f32; 3] {
+    let [x, y, z] = goal.position;
+    let floor = super::super::super::trace::capsule_settled(
+        world,
+        movement_iw4::GroundTraceInput {
+            start: goal.position,
+            end: [x, y, z - goal.height],
+            mins: [0.0; 3],
+            maxs: [0.0; 3],
+            tracemask: world.round_script.actors[&id].motion.trace_mask,
+        },
+        &[id],
+    );
+    let drop = goal.height * floor.fraction;
+    if floor.startsolid != 0 || floor.fraction >= 1.0 || drop <= preview::SUPPORT_DROP {
+        return goal.position;
+    }
+    [x, y, z - drop]
+}
+
 impl RouteSearch {
     pub(in super::super) fn build(
         world: &mut World,
@@ -124,6 +144,7 @@ impl RouteSearch {
         world: &World,
         node: u16,
         goal: &goals::Goal,
+        end: [f32; 3],
     ) -> Option<Navigation> {
         self.cost(node)?;
         let mut route = vec![node];
@@ -136,7 +157,7 @@ impl RouteSearch {
             .iter()
             .map(|&node| graph.nodes()[usize::from(node)].origin)
             .collect();
-        points.push(goal.position);
+        points.push(end);
         Some(Navigation {
             goal: Some(goal.clone()),
             points,
@@ -165,10 +186,12 @@ fn plan(
     ignore_suppression: bool,
     allow_negotiation: bool,
 ) -> Option<Navigation> {
-    if direct_supported(world, id, origin, goal.position, ignore_suppression) {
+    super::super::super::presence::settle_collision(world);
+    let landing = landing(world, id, goal);
+    if direct_supported(world, id, origin, landing, ignore_suppression) {
         return Some(Navigation {
             goal: Some(goal.clone()),
-            points: vec![goal.position],
+            points: vec![landing],
             ..Default::default()
         });
     }
@@ -187,7 +210,7 @@ fn plan(
             search.cost(i as u16).map(|cost| {
                 (
                     cost + glam::Vec3::from_array(node.origin)
-                        .distance(glam::Vec3::from_array(goal.position)),
+                        .distance(glam::Vec3::from_array(landing)),
                     i,
                 )
             })
@@ -195,13 +218,7 @@ fn plan(
         .collect();
     ends.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let (_, end) = ends.into_iter().find(|(_, i)| {
-        direct_supported_settled(
-            world,
-            id,
-            nodes[*i].origin,
-            goal.position,
-            ignore_suppression,
-        )
+        direct_supported_settled(world, id, nodes[*i].origin, landing, ignore_suppression)
     })?;
-    search.to_node(world, end as u16, goal)
+    search.to_node(world, end as u16, goal, landing)
 }

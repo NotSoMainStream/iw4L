@@ -145,17 +145,11 @@ impl XAnimTreeSnapshot {
         definition_revision: u32,
         state_revision: u32,
     ) -> Self {
-        let mut mapping = vec![None; runtime.definition().nodes().len()];
-        let mut nodes = Vec::new();
-        for (index, definition) in runtime.definition().nodes().iter().enumerate() {
+        let weighted = runtime.weighted_nodes();
+        let mut nodes = Vec::with_capacity(weighted.len());
+        for &index in &weighted {
+            let definition = &runtime.definition().nodes()[index];
             let state = runtime.states()[index];
-            if state.weight == 0.0
-                || definition
-                    .parent
-                    .is_some_and(|parent| mapping[parent.0 as usize].is_none())
-            {
-                continue;
-            }
             let (kind, clip, parts) = match &definition.kind {
                 XAnimNodeKind::Blend => (XAnimSemanticNodeKind::Blend, None, None),
                 XAnimNodeKind::Additive => (XAnimSemanticNodeKind::Additive, None, None),
@@ -163,11 +157,11 @@ impl XAnimTreeSnapshot {
                     (XAnimSemanticNodeKind::Leaf, Some(clip.name.clone()), *parts)
                 }
             };
-            mapping[index] = Some(XAnimNodeId(nodes.len() as u16));
             nodes.push(XAnimSemanticNode {
-                parent: definition
-                    .parent
-                    .and_then(|parent| mapping[parent.0 as usize]),
+                parent: definition.parent.and_then(|parent| {
+                    let at = weighted.binary_search(&usize::from(parent.0)).ok()?;
+                    Some(XAnimNodeId(at as u16))
+                }),
                 kind,
                 clip,
                 parts,

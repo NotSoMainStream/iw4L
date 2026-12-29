@@ -913,6 +913,14 @@ impl WeaponRegistry {
         gsc_weapon_script_name(self.name_of(index))
     }
 
+    pub fn native_script_name_of(&self, index: u32) -> &str {
+        self.rows
+            .get(index as usize)
+            .map(|row| row.native_script_name.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(self.name_of(index))
+    }
+
     pub fn native_script_aliases(&self) -> impl Iterator<Item = (String, u32)> + '_ {
         self.rows
             .iter()

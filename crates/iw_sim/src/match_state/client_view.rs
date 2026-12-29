@@ -120,6 +120,21 @@ pub struct LinkedWeaponView {
     pub angles: [f32; 3],
 }
 
+impl LinkedWeaponView {
+    /// A complemented number names the vehicle whose door gun follows this view.
+    pub fn at_door_gun(vehicle: i32, origin: [f32; 3], angles: [f32; 3]) -> Self {
+        Self {
+            entity_num: !vehicle,
+            origin,
+            angles,
+        }
+    }
+
+    pub fn door_gun_vehicle(&self) -> Option<i32> {
+        (self.entity_num < 0).then_some(!self.entity_num)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RemoteMissile {
     pub projectile: crate::ProjectileId,

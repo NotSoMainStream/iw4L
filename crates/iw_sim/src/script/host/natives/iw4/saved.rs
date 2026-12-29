@@ -117,6 +117,23 @@ const REGISTRATIONS: &[Registration] = &[
     row("r_lightcachelessfrequentperiod", "10", 0, Int(1, 100)),
     row("r_lightcachelessfrequentmaxdistance", "64", 0, Float(0., 10000.)),
     row("r_herolighting", "1", 0, Bool),
+    row("actionslotshide", "0", 0x40, Bool),
+    row("ui_nextmission", "0", 0x40, Domain::String),
+    row("sm_sunsamplesizenear", "0.25", 0x40, Float(0., f32::MAX)),
+    row("g_friendlyfiredist", "256", 0x40, Float(0., f32::MAX)),
+    row("player_useradius", "72", 0x40, Float(0., f32::MAX)),
+    row("compassmaxrange", "2500", 0x40, Float(0., f32::MAX)),
+    row("cg_playerfovscale0", "1", 0x40, Float(0.2, 2.0)),
+    row("cg_playerfovscale1", "1", 0x40, Float(0.2, 2.0)),
+    row("r_specularcolorscale", "2.5", 0x40, Float(0., f32::MAX)),
+    row("hud_showtextnoammo", "1", 0x40, Bool),
+    row("hud_fade_offhand", "0", 0x40, Float(0., f32::MAX)),
+    row("hud_fade_compass", "0", 0x40, Float(0., f32::MAX)),
+    row("hud_fade_ammodisplay", "0", 0x40, Float(0., f32::MAX)),
+    row("com_cinematicendinwhite", "0", 0x40, Bool),
+    row("ai_accuracy_attackercountdecrease", "0.6", 0x40, Float(0., f32::MAX)),
+    row("missileremotespeedup", "2000", 0x40, Float(0., f32::MAX)),
+    row("missileremotespeedtargetrange", "3000 6000", 0x40, Domain::String),
 ];
 
 pub(crate) fn install(world: &mut World) {
@@ -205,6 +222,18 @@ pub(crate) fn movement_speed(world: &World) -> Option<i32> {
         return None;
     }
     world.match_script.dvars.get("g_speed")?.parse().ok()
+}
+
+pub(crate) fn remote_missile_speeds(world: &World) -> Option<([f32; 2], f32)> {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
+        return None;
+    }
+    let dvars = &world.match_script.dvars;
+    let range = dvars.get("missileremotespeedtargetrange")?;
+    let mut range = range.split_whitespace().map(|value| value.parse().ok());
+    let range = [range.next()??, range.next()??];
+    let speed_up = dvars.get("missileremotespeedup")?.parse().ok()?;
+    Some((range, speed_up))
 }
 
 pub(crate) fn sprint_unlimited(world: &World) -> bool {

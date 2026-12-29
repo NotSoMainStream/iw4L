@@ -156,13 +156,13 @@ pub(crate) fn route_weapon_commands(
     let presented = &net.presented;
     let local = &net.local_present_client;
     let inbox = &mut net.action_inbox;
-    let authority = net.authority_world.as_ref();
+    let authority = || net.authority_world.as_ref();
     let completions = console.weapon_completion_slot.clone();
     let mut echo = |msg: String| console.echo_line(msg);
 
     for cmd in commands {
         if matches!(cmd.name.as_str(), "give" | "attach")
-            && authority.as_ref().is_some_and(|a| !a.0.cheats_enabled())
+            && authority().is_some_and(|a| !a.0.cheats_enabled())
         {
             echo(format!("{}: cheats are off", cmd.name));
             continue;

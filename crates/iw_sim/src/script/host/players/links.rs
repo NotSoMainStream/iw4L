@@ -1,5 +1,6 @@
 use super::*;
 use crate::script::host::args::{float, optional, string};
+use crate::script::host::vehicles::flight;
 use crate::script::{Namespace, NativeRegistry};
 
 type Axis = [[f32; 3]; 3];
@@ -194,7 +195,7 @@ fn set_offset(world: &mut World, receiver: &Value, enabled: bool) -> Result<Valu
     let link = runtime
         .players
         .get_mut(&client)
-        .and_then(|slot| slot.link.as_mut())
+        .and_then(flight::mission_link)
         .ok_or("player must be linked to change its local offset")?;
     link.use_offset = enabled;
     Ok(Value::Undefined)
@@ -299,7 +300,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let link = runtime
                 .players
                 .get_mut(&client)
-                .and_then(|slot| slot.link.as_mut())
+                .and_then(flight::mission_link)
                 .ok_or("player must be linked to change its view clamp")?;
             if link
                 .blend
@@ -341,6 +342,10 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                     .players
                     .get_mut(&client)
                     .ok_or("player has disconnected")?;
+                if let Some(ground) = flight::mission_ground(slot) {
+                    *ground = GroundReference { entity, axis };
+                    return Ok(Value::Undefined);
+                }
                 let rebase =
                     math_iw4::matrix_multiply(slot.ground_reference.axis, super::transpose(axis));
                 if let Some(link) = slot.link.as_mut() {

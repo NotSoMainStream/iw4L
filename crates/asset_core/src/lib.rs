@@ -2,7 +2,9 @@ pub mod collections;
 pub mod structured_data;
 mod vehicle;
 mod zone_struct;
-pub use vehicle::{VehicleEngineSounds, VehicleMotion, VehiclePhysics};
+pub use vehicle::{
+    HELI_WRECKS, ROPE_CLIPS, ROPE_TREE, VehicleEngineSounds, VehicleMotion, VehiclePhysics,
+};
 pub mod atlas;
 mod game_folder;
 pub mod world_frame;

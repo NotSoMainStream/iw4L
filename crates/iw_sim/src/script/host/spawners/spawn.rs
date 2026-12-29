@@ -67,6 +67,8 @@ fn visible_to_player(world: &mut World, parent: u64) -> Result<bool, String> {
     Ok(false)
 }
 
+const FORCE_SPAWN: i32 = 2;
+
 fn spawn(
     world: &mut World,
     receiver: &Value,
@@ -112,10 +114,9 @@ fn spawn(
     if !forced && !world.round_script.vm.loading && visible_to_player(world, parent)? {
         return Ok(Value::Undefined);
     }
-    if world.round_script.actors.len() >= limit {
-        if flags & 2 != 0 {
-            return Err("forced actor eviction is not implemented".into());
-        }
+    if world.round_script.actors.len() >= limit
+        && (flags & FORCE_SPAWN == 0 || !super::super::actors::corpses::evict_actor(world)?)
+    {
         return Ok(Value::Undefined);
     }
     let mut copied = std::collections::BTreeMap::new();
@@ -149,17 +150,7 @@ fn spawn(
         Ok(())
     })();
     if let Err(error) = result {
-        let number = world
-            .round_script
-            .entities
-            .get(&child)
-            .filter(|entity| entity.presence.is_some())
-            .map(|entity| entity.number);
-        crate::script::runtime::raise(world, Value::Object(child), "death", vec![]);
-        world.round_script.delete_entity(child);
-        if let Some(number) = number {
-            world.remove_script_mover_by_number(number);
-        }
+        super::super::actors::corpses::release(world, child);
         return Err(error);
     }
     super::super::presence::settle_collision(world);

@@ -35,6 +35,19 @@ fn run_entry(world: &mut World, id: u64, entry: &str, now: i64) -> Result<(), St
     Ok(())
 }
 
+const FIELD_DEFAULTS: [(&str, i32); 10] = [
+    ("allowpain", 1),
+    ("diequietly", 0),
+    ("dontavoidplayer", 0),
+    ("forceragdollimmediate", 0),
+    ("ignoreexplosionevents", 0),
+    ("interval", 80),
+    ("nododgemove", 0),
+    ("nogrenadereturnthrow", 0),
+    ("pacifist", 0),
+    ("providecoveringfire", 0),
+];
+
 pub(crate) fn start_type(world: &mut World, id: u64, now: i32) -> Result<(), String> {
     let actor = world
         .round_script
@@ -43,6 +56,12 @@ pub(crate) fn start_type(world: &mut World, id: u64, now: i32) -> Result<(), Str
         .ok_or("entity is not an actor")?;
     if actor.type_started {
         return Ok(());
+    }
+    let runtime = &mut world.round_script;
+    for (field, value) in FIELD_DEFAULTS {
+        if runtime.object_field(id, field) == Value::Undefined {
+            runtime.set_object_field(id, field, Value::Int(value));
+        }
     }
     super::super::animations::initialize_actor_tree(&mut world.round_script, id);
     if !world.round_script.actors[&id].physics_initialized {

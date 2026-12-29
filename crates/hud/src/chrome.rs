@@ -744,6 +744,25 @@ pub(crate) fn push_owner_text_right_of_rect(
     Ok(())
 }
 
+pub(crate) fn push_owner_text_from_corner(
+    args: &OwnerDrawArgs<'_>,
+    text: &str,
+    color: [f32; 4],
+    frame: &mut ChromeFrame,
+) -> Result<(), ChromeGapKind> {
+    let font_name = ui_get_font_handle(
+        args.item.font_enum,
+        args.surface.scale_virtual_to_real()[1],
+        args.item.text_scale,
+    );
+    let Some(font) = args.assets.catalog.and_then(|c| c.font(font_name)) else {
+        return Err(ChromeGapKind::AssetFont);
+    };
+    let corner = Vec2::new(args.rect.x, args.rect.y);
+    push_owner_text_run(args, font_name, font, text, color, corner, frame);
+    Ok(())
+}
+
 fn push_owner_text_run(
     args: &OwnerDrawArgs<'_>,
     font_name: &str,

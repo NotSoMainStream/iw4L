@@ -243,6 +243,8 @@ fn presentation_matches(shown: Option<&Shown>, source: CollisionSource<'_>) -> b
         })
 }
 
+use super::vehicles::flight::gunner::scoped;
+
 fn collision_sources(
     runtime: &RoundScript,
     symbols: [u32; 3],
@@ -280,7 +282,7 @@ fn collision_source<'a>(
         model,
         attachments: &entity.attachments,
         hidden: entity.hidden,
-        thermal_draw: actor.is_some_and(|actor| actor.thermal_draw),
+        thermal_draw: actor.is_some_and(|actor| actor.thermal_draw || scoped(runtime)),
         hero_lighting: entity.hero_only_lighting || actor.is_some(),
         less_frequent_lighting: entity.less_frequent_lighting,
         aim_assist: entity.aim_assist,
@@ -312,6 +314,14 @@ fn collision_turrets(
             };
             Some((object, presence, turret.model_rotations(base)))
         })
+        .chain(runtime.vehicles.iter().filter_map(|(&object, heli)| {
+            let presence = runtime.entities.get(&object)?.presence?;
+            Some((
+                object,
+                presence,
+                super::vehicles::flight::gunner::turned_parts(heli)?,
+            ))
+        }))
         .collect()
 }
 
@@ -326,9 +336,22 @@ pub(crate) struct CollisionSettlement {
     source_symbols: Option<[u32; 3]>,
     non_reflexive: bool,
     untracked_sources: bool,
+    reposed: Vec<ScriptModelId>,
 }
 
 impl CollisionSettlement {
+    pub(super) fn repose(
+        &mut self,
+        settled: u64,
+        revision: u64,
+        presences: impl Iterator<Item = ScriptModelId>,
+    ) {
+        if self.revision == Some(settled) {
+            self.revision = Some(revision);
+            self.reposed.extend(presences);
+        }
+    }
+
     fn input(&self, object: u64) -> Option<&CollisionInput> {
         self.inputs
             .binary_search_by_key(&object, |row| row.object)
@@ -454,6 +477,7 @@ pub(crate) fn settle_collision(world: &mut World) {
             .changes(&runtime, symbols, revision);
         let turrets = collision_turrets(&runtime, symbols[1]);
         if changes.as_ref().is_some_and(Vec::is_empty)
+            && runtime.collision_settlement.reposed.is_empty()
             && runtime.collision_settlement.turrets == turrets
         {
             runtime.collision_settlement.reused += 1;
@@ -463,6 +487,7 @@ pub(crate) fn settle_collision(world: &mut World) {
         (changes, turrets, symbols)
     };
     let incremental = changes.is_some();
+    let mut reposed = std::mem::take(&mut world.round_script.collision_settlement.reposed);
     let mut placements = CollisionPlacements::default();
     let mut inputs = Vec::new();
     let wanted = if let Some(changes) = changes {
@@ -556,7 +581,10 @@ pub(crate) fn settle_collision(world: &mut World) {
         }
     };
     if incremental {
-        for (presence, _) in placements.iter() {
+        reposed.extend(placements.iter().map(|(presence, _)| presence));
+        reposed.sort_unstable();
+        reposed.dedup();
+        for presence in reposed {
             for row in world.collision_owners_mut(presence) {
                 materialize(row);
             }
@@ -964,13 +992,7 @@ fn with_tag_dobj_settled<T>(
         return read(slot.appearance.as_ref()?.dobj.as_ref()?);
     }
     let presence = world.round_script.entities.get(&object)?.presence?;
-    if let Some(dobj) = world
-        .entity_collision_capabilities()
-        .iter()
-        .find(|row| row.owner.script_model() == Some(presence))?
-        .dobj
-        .as_ref()
-    {
+    if let Some(dobj) = world.collision_owner(presence)?.dobj.as_ref() {
         return read(dobj);
     }
     let (model, origin, angles) = {
@@ -1012,6 +1034,16 @@ pub(crate) fn tag_world(
         settle_collision(world);
     }
     tag_world_settled(world, object, tag)
+}
+
+pub(crate) fn drawn_pose(world: &World, object: u64) -> Option<([f32; 3], [f32; 3])> {
+    let shown = world.round_script.shown.get(&object)?;
+    Some((shown.origin, shown.angles))
+}
+
+pub(crate) fn tag_bone(world: &mut World, object: u64, tag: &str) -> Option<i32> {
+    with_tag_dobj_settled(world, object, |dobj| dobj.tag_bone(tag))
+        .and_then(|bone| i32::try_from(bone).ok())
 }
 
 /// Query in a read-only batch after collision settlement; no pose/animation writes.
@@ -1153,6 +1185,7 @@ fn collect_wanted(
     let origin_field = runtime.symbol("origin");
     let angles_field = runtime.symbol("angles");
     let model_field = runtime.symbol("model");
+    let scoped = scoped(runtime);
     let RoundScript {
         entities,
         vm,
@@ -1202,7 +1235,7 @@ fn collect_wanted(
         let actor = actors.get(&object);
         let hero_lighting = entity.hero_only_lighting || actor.is_some();
         let less_frequent_lighting = entity.less_frequent_lighting;
-        let thermal_draw = actor.is_some_and(|actor| actor.thermal_draw);
+        let thermal_draw = actor.is_some_and(|actor| actor.thermal_draw || scoped);
         if let Some(inputs) = settled_inputs.as_deref_mut() {
             inputs.push(CollisionInput {
                 object,
@@ -1348,7 +1381,8 @@ fn publish_loop_sounds(world: &mut World) {
             (
                 owner,
                 alias,
-                vector(runtime, object, "origin"),
+                super::vehicles::flight::gunner::muzzle_of(runtime, object)
+                    .unwrap_or_else(|| vector(runtime, object, "origin")),
                 u32::try_from(number).ok(),
             )
         })

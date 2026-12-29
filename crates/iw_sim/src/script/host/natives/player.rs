@@ -3,6 +3,7 @@ use super::super::arrays::new_array;
 use super::super::hud;
 use super::super::players;
 use super::super::tables::perk_slot_code;
+use super::super::vehicles;
 use crate::SimWorld as World;
 use crate::script::Namespace::Method;
 use crate::script::host::registry::{engine_fns, entity_methods};
@@ -82,7 +83,7 @@ fn client_dvar_value(value: &Value, params: &[Value]) -> Result<String, String> 
     Ok(out)
 }
 
-fn publish_client_dvar(world: &mut World, client: u32, name: &str, value: String) {
+pub(crate) fn publish_client_dvar(world: &mut World, client: u32, name: &str, value: String) {
     let value = if let Some(setting) = crate::TargetBoxDvar::named(name) {
         let Some(value) = setting.parse(&value) else {
             return;
@@ -827,7 +828,15 @@ fn register_death(registry: &mut NativeRegistry) {
         },
     );
     entity_methods!(registry, result;
-        "startragdoll" set => |world, receiver, _| corpse_anim(world, receiver)?,
+        "startragdoll" set => |world, receiver, _| {
+            let runtime = &world.round_script;
+            let dying = runtime
+                .entity(receiver)
+                .is_some_and(|(id, _)| runtime.actors.get(&id).is_some_and(|actor| !actor.alive));
+            if !dying {
+                corpse_anim(world, receiver)?;
+            }
+        },
     );
     engine_fns!(registry, result;
         "getanimlength" => |world, args| Ok(Value::Float(anim_clip(world, args, 0)?.duration())),
@@ -1174,7 +1183,7 @@ fn controls(
     set: impl FnOnce(&mut crate::match_state::ScriptControls),
 ) -> Result<Value, String> {
     let id = client_of(world, receiver)?;
-    set(&mut world.client_meta_mut(id).controls);
+    vehicles::flight::set_mission_controls(world, id, set);
     Ok(Value::Undefined)
 }
 

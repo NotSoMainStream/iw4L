@@ -208,6 +208,10 @@ pub(super) fn team_flags(args: &[Value]) -> Result<u8, String> {
     Ok(flags)
 }
 
+pub(crate) fn spawn_now(world: &mut World, spawner: u64) -> Result<Value, String> {
+    spawn::forced(world, &Value::Object(spawner), &[])
+}
+
 fn matching(world: &World, flags: Option<u8>) -> Vec<Value> {
     let runtime = &world.round_script;
     let mut nodes: Vec<_> = runtime

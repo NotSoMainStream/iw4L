@@ -1,7 +1,7 @@
 //! Ordinary locomotion searches yield between collision queries. Script natives
 //! that return a route synchronously continue to use RouteSearch directly.
 use super::*;
-use routes::{RouteSearch, direct_supported_settled};
+use routes::{RouteSearch, direct_supported_settled, landing};
 
 const MAX_CONNECTOR_QUERIES_PER_TICK: usize = 16;
 const RESTART_DISTANCE: f32 = 30.0; // one actor diameter
@@ -41,12 +41,10 @@ impl Search {
         let positions: Vec<_> = graph.nodes().iter().map(|node| node.origin).collect();
         let mut candidates: Vec<_> = (0..positions.len())
             .filter(|&i| !graph.links[i].is_empty())
+            .map(|i| (distance(origin, positions[i]), i))
             .collect();
-        candidates.sort_by(|&a, &b| {
-            distance(origin, positions[a])
-                .total_cmp(&distance(origin, positions[b]))
-                .then(a.cmp(&b))
-        });
+        candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let candidates = candidates.into_iter().map(|(_, i)| i).collect();
         let count = positions.len();
         Self {
             origin,
@@ -69,6 +67,7 @@ impl Search {
         world: &mut World,
         id: u64,
         goal: &goals::Goal,
+        landing: [f32; 3],
         current_origin: [f32; 3],
     ) -> Progress {
         let mut connector_queries = 0;
@@ -93,8 +92,8 @@ impl Search {
                 };
                 self.candidate += 1;
                 connector_queries += 1;
-                if direct_supported_settled(world, id, self.positions[end], goal.position, false) {
-                    let Some(path) = self.route.to_node(world, end as u16, goal) else {
+                if direct_supported_settled(world, id, self.positions[end], landing, false) {
+                    let Some(path) = self.route.to_node(world, end as u16, goal, landing) else {
                         return Progress::Failed;
                     };
                     // Collision and hazards may have changed while the search yielded.
@@ -134,9 +133,9 @@ impl Search {
                         .filter(|&i| self.route.costs[i].is_finite())
                         .collect();
                     ends.sort_by(|&a, &b| {
-                        (self.route.costs[a] + distance(self.positions[a], goal.position))
+                        (self.route.costs[a] + distance(self.positions[a], landing))
                             .total_cmp(
-                                &(self.route.costs[b] + distance(self.positions[b], goal.position)),
+                                &(self.route.costs[b] + distance(self.positions[b], landing)),
                             )
                             .then(a.cmp(&b))
                     });
@@ -186,18 +185,19 @@ pub(super) fn advance(
             && search.positions.len() == world.round_script.path_nodes.nodes().len()
     });
     super::super::super::presence::settle_collision(world);
+    let landing = landing(world, id, goal);
     if pending.is_none() {
-        if direct_supported_settled(world, id, origin, goal.position, false) {
+        if direct_supported_settled(world, id, origin, landing, false) {
             return Navigation {
                 goal: Some(goal.clone()),
-                points: vec![goal.position],
+                points: vec![landing],
                 ..Default::default()
             };
         }
         pending = Some(Box::new(Search::new(world, origin)));
     }
     let mut search = pending.unwrap();
-    match search.advance(world, id, goal, origin) {
+    match search.advance(world, id, goal, landing, origin) {
         Progress::Found(path) => path,
         Progress::Pending => Navigation {
             goal: Some(goal.clone()),

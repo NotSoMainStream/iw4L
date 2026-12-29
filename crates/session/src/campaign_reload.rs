@@ -20,12 +20,12 @@ pub fn reload_campaign(
     {
         return;
     }
-    let Some(authority) = net.authority_world.as_ref() else {
+    if !net.authority_world.is_some() {
         return;
-    };
+    }
     let countdown = &mut session.reload_countdown;
     let swap = &mut session.session_swap_request;
-    let Some(request) = authority.0.campaign_reload_request() else {
+    let Some(request) = net.authority_world.campaign_reload_request() else {
         countdown.0 = None;
         return;
     };
@@ -38,6 +38,9 @@ pub fn reload_campaign(
     if now.saturating_sub(*started) <= Duration::from_millis(u64::from(request.delay_ms)) {
         return;
     }
+    let Some(authority) = net.authority_world.as_ref() else {
+        return;
+    };
     let checkpoint = authority.0.committed_campaign_checkpoint().is_some();
     let result = if checkpoint {
         authority

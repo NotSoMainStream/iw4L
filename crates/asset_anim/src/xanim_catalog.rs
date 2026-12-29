@@ -274,6 +274,22 @@ impl XAnimBuild {
 }
 
 impl XAnimBuild {
+    pub fn into_named(mut self, names: &[&str]) -> Self {
+        let order = std::mem::take(&mut self.catalog.order);
+        let entries = std::mem::take(&mut self.catalog.entries);
+        let mut kept = Self {
+            capture_zone: self.capture_zone,
+            capture_ns: self.capture_ns,
+            ..Default::default()
+        };
+        for (key, captured) in order.into_iter().zip(entries) {
+            if names.iter().any(|name| key.name.eq_ignore_ascii_case(name)) {
+                kept.retain(key, captured);
+            }
+        }
+        kept
+    }
+
     pub fn absorb_vacant(&mut self, mut local: Self) -> (Vec<String>, usize) {
         let order = std::mem::take(&mut local.catalog.order);
         let entries = std::mem::take(&mut local.catalog.entries);

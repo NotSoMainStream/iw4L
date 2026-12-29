@@ -241,6 +241,7 @@ pub struct VectorGlyphQuad {
     pub aspect: f32,
     pub iw4_advance: f32,
     pub glow_radius_px: u8,
+    pub upright_about: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -256,6 +257,19 @@ pub struct Draw2dQuad {
 
     pub clip: Option<[f32; 4]>,
     pub vector_glyph: Option<VectorGlyphQuad>,
+}
+
+impl Draw2dQuad {
+    pub(crate) fn turn_upright(&mut self, pivot: [f32; 2]) {
+        self.xy = turned_upright(self.xy, pivot);
+        if let Some(glyph) = &mut self.vector_glyph {
+            glyph.upright_about = Some(pivot);
+        }
+    }
+}
+
+pub(crate) fn turned_upright(corners: [[f32; 2]; 4], pivot: [f32; 2]) -> [[f32; 2]; 4] {
+    corners.map(|[x, y]| [pivot[0] + y - pivot[1], pivot[1] - x + pivot[0]])
 }
 
 pub const DRAW2D_QUAD_INDICES: [u16; 6] = hud_iw4::RB_DRAW_STRETCHPIC_INDICES;
@@ -773,6 +787,7 @@ impl CmdHost {
                         aspect,
                         iw4_advance: f32::from(advance) * x_scale,
                         glow_radius_px,
+                        upright_about: None,
                     })
                 };
                 let (quad_material, s0, t0, s1, t1) = match extra_index {

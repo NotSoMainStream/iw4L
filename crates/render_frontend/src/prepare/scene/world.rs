@@ -709,10 +709,13 @@ impl WorldScene {
     }
 
     pub fn dyn_atpoint_lookup_fallback(&self, mid: [f32; 3], box_half: Option<[f32; 3]>) -> u8 {
-        match self.dyn_atpoint_walk_trace(mid, box_half) {
-            Some(trace) => trace.walk as u8,
-            None => lighting_iw4::LIGHT_GRID_ATPOINT_EMPTY_PRIMARY,
-        }
+        crate::scene::dyn_atpoint::lookup_fallback(
+            &self.primary_light_cull,
+            self.sun_primary_light_count,
+            self.light_region_hulls.as_deref(),
+            mid,
+            box_half,
+        )
     }
 
     pub fn publish_dyn_atpoint(&self, lookup: &mut crate::scene::DynAtPointLookup) {
@@ -747,36 +750,6 @@ impl WorldScene {
             }
             None => *cells = crate::scene::WorldDpvsCells::default(),
         }
-    }
-
-    pub fn dyn_atpoint_walk_trace(
-        &self,
-        mid: [f32; 3],
-        box_half: Option<[f32; 3]>,
-    ) -> Option<lighting_iw4::NonSunPrimaryWalkTrace> {
-        let half = box_half?;
-        let region_lists = self.light_region_hulls.as_ref()?;
-        let hulls: Vec<Vec<lighting_iw4::LightRegionHull<'_>>> = region_lists
-            .iter()
-            .map(|list| {
-                list.iter()
-                    .map(|h| lighting_iw4::LightRegionHull {
-                        kdop_mid: h.kdop_mid,
-                        kdop_half: h.kdop_half,
-                        axes: &h.axes,
-                    })
-                    .collect()
-            })
-            .collect();
-        let refs: Vec<lighting_iw4::LightRegionHulls<'_>> =
-            hulls.iter().map(|v| v.as_slice()).collect();
-        Some(lighting_iw4::non_sun_primary_light_walk_trace(
-            &self.primary_light_cull,
-            self.sun_primary_light_count,
-            Some(&refs),
-            mid,
-            half,
-        ))
     }
 
     pub fn reflection_probe_for_lighting_origin(&self, origin: [f32; 3]) -> u8 {

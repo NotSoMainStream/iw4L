@@ -2,6 +2,10 @@ use std::path::PathBuf;
 
 use asset_transport::{ensure_artifacts_dir, games_root};
 
+#[cfg(windows)]
+#[global_allocator]
+static PROCESS_ALLOCATOR: diag::MiMalloc = diag::MiMalloc;
+
 const LICENSES: [(&str, &str); 4] = [
     ("LICENSE", include_str!("../../../LICENSE")),
     ("NOTICE", include_str!("../../../NOTICE")),
@@ -38,6 +42,7 @@ fn main() {
     });
     let artifacts = ensure_artifacts_dir().unwrap_or_else(|e| diag::exit_launch_error(&e));
     announce_log(diag::init_log(&artifacts));
+    diag::log_panics();
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "cook-products")

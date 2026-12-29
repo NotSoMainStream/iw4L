@@ -84,6 +84,12 @@ pub struct ClientSnapshotMeta {
     pub location_selection: Option<LocationSelection>,
 }
 
+impl ClientSnapshotMeta {
+    pub fn weapon_stowed(&self) -> bool {
+        self.controls.weapons_disabled && self.linked_weapon_view.is_some()
+    }
+}
+
 /// Script-selected player appearance. No row means the ordinary player kit;
 /// a row with no semantic model explicitly clears the body (SetModel("")).
 #[derive(Clone, Debug, PartialEq)]
@@ -271,7 +277,15 @@ pub struct ScriptDvars<'a> {
     server: &'a [(String, String)],
 }
 
+pub const REMOTE_WEAPON_DVAR: &str = "ui_remote_weapon";
+pub const REMOTE_SIGHT: &str = "remote_chopper_sight";
+
 impl<'a> ScriptDvars<'a> {
+    pub fn remote_weapon(&self) -> Option<&'a str> {
+        self.string(REMOTE_WEAPON_DVAR)
+            .filter(|name| !name.is_empty())
+    }
+
     pub fn string(&self, name: &str) -> Option<&'a str> {
         self.client
             .iter()

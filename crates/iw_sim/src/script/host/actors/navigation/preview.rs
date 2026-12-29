@@ -4,6 +4,7 @@ use glam::{Vec2, Vec3};
 // Preview half a second of travel, with at least one body diameter to start moving.
 const PREVIEW_SECONDS: f32 = 0.5;
 const BODY_DIAMETER: f32 = 30.0;
+pub(super) const SUPPORT_DROP: f32 = 36.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Preview {
@@ -111,7 +112,7 @@ pub(super) fn supported(
             std::array::from_fn(|i| origin[i] + (target[i] - origin[i]) * fraction);
         let floor = trace(movement_iw4::GroundTraceInput {
             start: [point[0], point[1], point[2] + STEP_HEIGHT],
-            end: [point[0], point[1], point[2] - STEP_HEIGHT * 2.0],
+            end: [point[0], point[1], point[2] - SUPPORT_DROP],
             mins: [0.0; 3],
             maxs: [0.0; 3],
             tracemask: mask,

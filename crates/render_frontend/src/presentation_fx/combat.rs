@@ -9,7 +9,7 @@ use crate::presentation_fx::present::{
 };
 use crate::presentation_fx::{
     FireFxOccurrence, FireFxOutcome, FireFxRequest, HostFxSystem, PreparedFxCatalog,
-    PreparedImpactFx, PreparedTracers, PresentedFireFx, TracerDrawGate, TracerPellet,
+    PreparedImpactFx, PreparedTracers, PresentedFireFx, ShotBarrels, TracerDrawGate, TracerPellet,
     TracerSegment, TracerSpawnSkip, TracerWorld,
 };
 
@@ -219,6 +219,7 @@ impl<'w> PelletFxPresentation<'w> {
         request: FireFxRequest,
         record: &sim::PelletFxRecord,
         target: Option<u16>,
+        barrels: &ShotBarrels,
         scene: Option<&dyn FxScene>,
     ) {
         let mut placed = *record;
@@ -276,7 +277,9 @@ impl<'w> PelletFxPresentation<'w> {
                 .map(|fx| fx.tracer)
                 .unwrap_or(assets::AssetEdge::Absent);
             let own_shot = attacker_entity_num == local_number;
-            let source_id = attacker_entity_num.max(0) as u32;
+            let barrel = barrels.get(&correlation).copied();
+            let source_id =
+                barrel.map_or(attacker_entity_num.max(0) as u32, |barrel| barrel.number);
             let tracer_pellet = TracerPellet {
                 cause: request.cause,
                 source_id,
@@ -298,7 +301,8 @@ impl<'w> PelletFxPresentation<'w> {
                     }
                 })
                 .flatten()
-                .map(|target| target.orientation.origin);
+                .map(|target| target.orientation.origin)
+                .or(barrel.map(|barrel| barrel.muzzle));
             let start = tag_start.unwrap_or(seg_start);
             match tracers.map(|t| {
                 tracer_world.try_spawn(
@@ -310,6 +314,7 @@ impl<'w> PelletFxPresentation<'w> {
                         start,
                         end: seg_end,
                         own_shot,
+                        barrel,
                     },
                     FxMsec::from_host(&impact.host.0),
                 )
@@ -341,7 +346,10 @@ impl<'w> PelletFxPresentation<'w> {
             let previous_products = impact.host.0.spawn_products;
             impact.host.0.spawn_products = products;
             impact.host.0.spawn_mark_entity = target;
-            let outcome = impact.play(products, impact_type, record, scene);
+            let own_impacts = weapons
+                .and_then(|weapons| weapons.registry().combat_fx_of(weapon))
+                .and_then(|fx| fx.impacts.as_deref());
+            let outcome = impact.play(products, impact_type, own_impacts, record, scene);
             impact.host.0.spawn_mark_entity = previous_mark_entity;
             impact.host.0.spawn_products = previous_products;
             outcome
@@ -358,6 +366,7 @@ impl ImpactFxPresentation<'_> {
         &mut self,
         products: fx::FxSpawnProducts,
         impact_type: i32,
+        own_impacts: Option<&asset_game::OwnedFxImpactTable>,
         record: &sim::PelletFxRecord,
         scene: Option<&dyn FxScene>,
     ) -> FireFxOutcome {
@@ -375,7 +384,7 @@ impl ImpactFxPresentation<'_> {
         host.0.spawn_products = products;
         let outcome = (|| {
             let exit = surface_flags & FX_IMPACT_EXIT_SURFACE_FLAG != 0;
-            let table = impact_fx.and_then(|fx| fx.map.as_ref());
+            let table = own_impacts.or_else(|| impact_fx.and_then(|fx| fx.map.as_ref()));
             let Some(row) = table.map_or_else(
                 || impact_table_row(impact_type, exit),
                 |table| table.impact_row(impact_type, exit),

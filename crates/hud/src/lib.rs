@@ -14,6 +14,7 @@ mod emp_static;
 mod expr_cache;
 mod expr_host;
 mod flash;
+mod flight_hmd;
 mod font_overlay {
     pub(crate) const HUD_SMALL_FONT: &str = "fonts/hudsmallfont";
 }
@@ -42,7 +43,9 @@ mod surface;
 mod targetmap;
 mod upscale2d;
 mod vector_font;
+mod weapon_icons;
 mod weapon_name;
+mod weapon_panel;
 mod weaponbar;
 
 pub use draw2d::{

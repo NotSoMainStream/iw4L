@@ -366,8 +366,15 @@ pub(super) fn load_addonmapents(s: &mut ZoneStream<'_>) -> Result<()> {
     let entity_chars = s.i32_at(p, s.layout(8, 16))?.max(0) as usize;
     s.push(XFILE_BLOCK_VIRTUAL)?;
     follow_name(s, p, 0)?;
-    s.plain_array(p, s.layout(4, 8), 1, 1, entity_chars)?;
-    load_map_triggers(s, p.at(s.layout(12, 24)))?;
+    let entity_string = s.plain_array(p, s.layout(4, 8), 1, 1, entity_chars)?;
+    let triggers = load_map_triggers(s, p.at(s.layout(12, 24)))?;
+    if s.map_ents().is_none() {
+        s.record_map_ents(MapEntsGeometry {
+            entity_string,
+            entity_chars,
+            ..triggers
+        });
+    }
     s.pop()
 }
 

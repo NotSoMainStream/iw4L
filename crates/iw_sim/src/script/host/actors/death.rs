@@ -13,6 +13,7 @@ pub(super) const FIELDS: [&str; 7] = [
 
 #[derive(Clone, Debug)]
 pub(crate) struct Damage {
+    pub(super) pending_pain: bool,
     amount: i32,
     yaw: i32,
     direction: [f32; 3],
@@ -24,6 +25,7 @@ pub(crate) struct Damage {
 impl Default for Damage {
     fn default() -> Self {
         Self {
+            pending_pain: false,
             amount: 0,
             yaw: 0,
             direction: [0.; 3],
@@ -67,6 +69,51 @@ pub(crate) struct Death {
     corpse_contents: bool,
 }
 
+fn record_hit(
+    runtime: &mut RoundScript,
+    id: u64,
+    hit: &ObjectHit,
+    weapon: &str,
+) -> Result<(), String> {
+    let Value::Vector(angles) = runtime.object_field(id, "angles") else {
+        return Err("actor angles are not a vector".into());
+    };
+    let actor = runtime.actors.get_mut(&id).unwrap();
+    actor.damage.amount = hit.amount;
+    let turns = (hit.dir[1].atan2(hit.dir[0]).to_degrees() - angles[1]) * (1. / 360.);
+    actor.damage.yaw = ((turns - (turns + 0.5).floor()) * 360.) as i32;
+    actor.damage.direction = hit.dir;
+    actor.damage.location = weapon_iw4::HITLOC_NAMES
+        .get(usize::from(hit.hitloc))
+        .copied()
+        .ok_or("invalid actor hit location")?;
+    actor.damage.weapon = weapon.into();
+    actor.damage.means = hit.means;
+    Ok(())
+}
+
+pub(crate) fn pain(runtime: &mut RoundScript, id: u64, hit: &ObjectHit, weapon: &str) {
+    let Some(actor) = runtime.actors.get(&id) else {
+        return;
+    };
+    if actor.species != Species::Human
+        || !actor.alive
+        || !actor.script_initialized
+        || actor.scripted_control.is_some()
+        || actor.turret.requested.is_some()
+        || actor.traversal.active()
+        || actor.arrival.active()
+        || actor.anim_script_kind == Some(scripted::ControlKind::Pain)
+        || grenades::behavior(actor).is_some()
+        || runtime.object_field(id, "allowpain") != Value::Int(1)
+    {
+        return;
+    }
+    if record_hit(runtime, id, hit, weapon).is_ok() {
+        runtime.actors.get_mut(&id).unwrap().damage.pending_pain = true;
+    }
+}
+
 pub(crate) fn begin(
     world: &mut World,
     id: u64,
@@ -80,20 +127,8 @@ pub(crate) fn begin(
         if runtime.actors[&id].death.is_some() {
             return Ok(());
         }
-        let Value::Vector(angles) = runtime.object_field(id, "angles") else {
-            return Err("actor angles are not a vector".into());
-        };
+        record_hit(runtime, id, hit, weapon)?;
         let actor = runtime.actors.get_mut(&id).unwrap();
-        actor.damage.amount = hit.amount;
-        let turns = (hit.dir[1].atan2(hit.dir[0]).to_degrees() - angles[1]) * (1. / 360.);
-        actor.damage.yaw = ((turns - (turns + 0.5).floor()) * 360.) as i32;
-        actor.damage.direction = hit.dir;
-        actor.damage.location = weapon_iw4::HITLOC_NAMES
-            .get(usize::from(hit.hitloc))
-            .copied()
-            .ok_or("invalid actor hit location")?;
-        actor.damage.weapon = weapon.into();
-        actor.damage.means = hit.means;
         actor.death = Some(Death {
             started_at: now,
             script_started: false,

@@ -125,6 +125,9 @@ pub(crate) fn steer(world: &mut SimWorld, id: ClientId, cmd: &playerstate_iw4::U
 pub(crate) fn advance(world: &mut SimWorld, tick: Tick) {
     forget_gone_missiles(world);
     let now = crate::level_time_ms(tick);
+    let (speed_range, speed_up) =
+        crate::script::host::natives::iw4::saved::remote_missile_speeds(world)
+            .unwrap_or((SPEED_RANGE, SPEED_UP));
     for id in world.client_ids_sorted() {
         let Some(mut link) = world.client_meta(id).and_then(|m| m.remote_missile) else {
             continue;
@@ -156,12 +159,12 @@ pub(crate) fn advance(world: &mut SimWorld, tick: Tick) {
             .max(0.0);
         let boosting = link.armed && !link.boosted && link.attack;
         if boosting {
-            speed = SPEED_RANGE[1];
+            speed = speed_range[1];
             link.boosted = true;
         } else {
-            let target = SPEED_RANGE[0];
+            let target = speed_range[0];
             speed = if speed < target {
-                (speed + SPEED_UP * seconds).min(target)
+                (speed + speed_up * seconds).min(target)
             } else {
                 (speed - SPEED_DOWN * seconds).max(target)
             };

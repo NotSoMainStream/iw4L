@@ -4,6 +4,7 @@ use crate::transport::meta_wire::{decode_event, encode_event};
 use crate::transport::wire::{WireError, WireReader, WireWriter};
 
 pub const MAX_PENDING_RELIABLE: usize = 64;
+const MAX_SOLO_RELIABLE: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReliableRow {
@@ -28,6 +29,8 @@ pub struct ReliableQueue<T> {
 
     pending: Vec<(u16, T)>,
 
+    capacity: usize,
+
     pub dropped_oldest: u32,
 }
 
@@ -37,6 +40,7 @@ impl<T> Default for ReliableQueue<T> {
             next_seq: 1,
             ack_through: 0,
             pending: Vec::new(),
+            capacity: MAX_PENDING_RELIABLE,
             dropped_oldest: 0,
         }
     }
@@ -53,7 +57,7 @@ impl<T> ReliableQueue<T> {
     }
 
     pub fn push(&mut self, row: T) -> u16 {
-        if self.pending.len() >= MAX_PENDING_RELIABLE {
+        if self.pending.len() >= self.capacity {
             self.dropped_oldest = self.dropped_oldest.saturating_add(1);
             return 0;
         }
@@ -64,6 +68,10 @@ impl<T> ReliableQueue<T> {
         self.next_seq = self.next_seq.wrapping_add(1);
         self.pending.push((seq, row));
         seq
+    }
+
+    pub(crate) fn widen_for_solo(&mut self) {
+        self.capacity = MAX_SOLO_RELIABLE;
     }
 
     pub fn ack(&mut self, through: u16) {
@@ -189,7 +197,7 @@ pub fn encode_reliable_payload(
 pub fn decode_reliable_payload(input: &mut WireReader<'_>) -> Result<ReliablePayload, WireError> {
     let ack_through = input.get_u16()?;
     let count = input.get_u16()? as usize;
-    if count > MAX_PENDING_RELIABLE {
+    if count > MAX_SOLO_RELIABLE {
         return Err(WireError::Malformed("reliable row capacity"));
     }
     let mut rows = Vec::with_capacity(count.min(MAX_PENDING_RELIABLE));

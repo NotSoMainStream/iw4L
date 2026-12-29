@@ -23,6 +23,7 @@ const REPO_TOOLS: &[&str] = &[
     "publish-check",
     "licenses",
     "check-workspace [--structure-only]",
+    "probe <run|survey|compare> ...",
 ];
 
 const SHIP_TOOLS: &[&str] = &[
@@ -94,6 +95,7 @@ fn repo(cmd: &str, rest: &[String]) -> Option<Res<()>> {
         "check-workspace" => Some(xtask::org::check_workspace(&root, rest)),
         "licenses" => Some(xtask::licenses::run_cli(&root)),
         "mr" => Some(xtask::mrs::run_cli(&root, rest)),
+        "probe" => Some(xtask::probe::run_cli(&root, rest)),
         "publish-check" => Some(xtask::publish_check::run_cli(&root)),
         _ => None,
     }

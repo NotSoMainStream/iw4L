@@ -1,7 +1,9 @@
 use crate::scene::camera_state::SceneVisibility;
 use frame::pose::LocalPose;
+mod fastrope;
 mod gaze;
 pub(crate) mod gpu_skin;
+mod pilot;
 use std::collections::{HashMap, HashSet};
 
 use glam::prelude::*;
@@ -82,6 +84,10 @@ fn scene_quat_from_mover_sample(sample: Option<&ScriptMoverCentitySample>) -> Op
 
 #[derive(Default)]
 pub(crate) struct ScriptModelPoseLocals {
+    controls: pilot::Controls,
+    slide: fastrope::Slide,
+    pub(super) rope_release: Option<(sim::ClientId, sim::LifeSequence, i32)>,
+    pilot_hands: Option<String>,
     live_assets: Vec<usize>,
     live_ids: HashSet<u32>,
     keep: Vec<bool>,
@@ -151,9 +157,12 @@ impl ScriptModelPoseProduct {
         gpu: Option<&gpu_skin::Pose>,
     ) -> Option<usize> {
         self.assets.iter().position(|asset| {
-            gpu.map_or(asset.gpu.gaze_pose.is_none(), |gpu| {
-                asset.gpu.geometry.id == gpu.geometry.id && asset.gpu.gaze_pose == gpu.gaze_pose
-            }) && asset.camera_lods == camera_lods
+            gpu.map_or(
+                asset.gpu.geometry.seat.is_none() && asset.gpu.gaze_pose.is_none(),
+                |gpu| {
+                    asset.gpu.geometry.id == gpu.geometry.id && asset.gpu.gaze_pose == gpu.gaze_pose
+                },
+            ) && asset.camera_lods == camera_lods
                 && &asset.key == key
                 && &asset.dobj_state == dobj_state
         })
@@ -166,9 +175,11 @@ impl ScriptModelPoseProduct {
         dobj_state: &xmodel_runtime::DObjSemanticState,
         camera_lods: &[Option<u8>],
         skin_entries: &[dpvs_iw4::SceneEntSkinEntry],
+        seat: Option<pilot::Seat>,
     ) -> bool {
         self.assets.get(index).is_some_and(|asset| {
-            asset.gpu.gaze_pose.is_none()
+            asset.gpu.geometry.seat == seat
+                && asset.gpu.gaze_pose.is_none()
                 && asset.camera_lods == camera_lods
                 && asset.skin_entries.as_slice() == skin_entries
                 && &asset.key == key
@@ -182,9 +193,11 @@ impl ScriptModelPoseProduct {
         dobj_state: &xmodel_runtime::DObjSemanticState,
         camera_lods: &[Option<u8>],
         skin_entries: &[dpvs_iw4::SceneEntSkinEntry],
+        seat: Option<pilot::Seat>,
     ) -> Option<usize> {
         self.assets.iter().position(|asset| {
-            asset.gpu.gaze_pose.is_none()
+            asset.gpu.geometry.seat == seat
+                && asset.gpu.gaze_pose.is_none()
                 && asset.camera_lods == camera_lods
                 && asset.skin_entries.as_slice() == skin_entries
                 && &asset.key == key
@@ -228,10 +241,12 @@ pub fn run_script_model_occupy(
     sync_spawned_scene_models(scene, net);
     apply_presented_script_model_dobjs(scene, net);
     apply_script_mover_centity_pose(scene, net, anim);
+    aim_linked_gun(scene, net);
     occupy_script_model_scene_ents(scene, net, anim, assets);
 }
 
 pub fn run_script_model_pose_and_commit(
+    frame: &frame::FrameState,
     scene: &mut crate::scene::RenderSceneState,
     net: &net::NetState,
     anim: &mut crate::presentation_anim::RenderAnimState,
@@ -240,7 +255,7 @@ pub fn run_script_model_pose_and_commit(
     publish_script_model_dobjs(scene, anim, assets);
     gaze::update(scene, net, anim, assets);
     publish_script_model_bolt_poses(scene, anim, assets);
-    pose_script_models(scene, net, anim, assets);
+    pose_script_models(frame, scene, net, anim, assets);
     commit_script_model_draw_plan(scene, anim, assets);
 }
 
@@ -445,6 +460,57 @@ fn apply_script_mover_centity_pose(
     }
 }
 
+fn aim_linked_gun(scene: &mut crate::scene::RenderSceneState, net: &net::NetState) {
+    let presented = &net.presented;
+    let local = net.local_present_client.0;
+    let Some(vehicle) = presented
+        .snapshot()
+        .and_then(|snapshot| snapshot.meta.for_client(local)?.linked_weapon_view)
+        .and_then(|view| view.door_gun_vehicle())
+        .and_then(|number| u16::try_from(number).ok())
+    else {
+        return;
+    };
+    let Some(view) = super::third_person::linked_weapon_camera(presented, local) else {
+        return;
+    };
+    let Some(slot) = net.centity_slots.get_number(vehicle) else {
+        return;
+    };
+    let Some(entry) = scene
+        .script_models
+        .iter_mut()
+        .find(|entry| entry.instance.gentity_number == Some(vehicle))
+    else {
+        return;
+    };
+    let at_time = presented.entity_pose_time_ms(net.frame_clock.time());
+    let (_, carrier) = sample_script_mover_pose(&slot.runtime, at_time);
+    let parts = sim::door_gun::turned_parts(sim::door_gun::aim(view.angles, carrier));
+    let between = presented.interpolation_pair();
+    let owner = &mut entry.instance;
+    for rotation in &mut owner.dobj_state.tag_rotations {
+        if let Some(part) = parts.iter().find(|part| part.tag == rotation.tag) {
+            rotation.angles = part.angles;
+        } else if let Some((before, _, fraction)) = between
+            && let Some(from) = before
+                .meta
+                .entity_dobjs
+                .iter()
+                .find(|(id, _)| Some(*id) == owner.authority_owner)
+                .and_then(|(_, state)| {
+                    state
+                        .tag_rotations
+                        .iter()
+                        .find(|part| part.tag == rotation.tag)
+                })
+        {
+            let turned = (rotation.angles[2] - from.angles[2]).rem_euclid(360.0);
+            rotation.angles[2] = from.angles[2] + turned * fraction.clamp(0.0, 1.0);
+        }
+    }
+}
+
 fn is_weapon_camera_vehicle(
     owner: &WorldScriptModelInstance,
     presented: &net::PresentedSnapshot,
@@ -571,6 +637,7 @@ fn occupy_script_model_scene_ents(
 }
 
 fn pose_script_models(
+    frame: &frame::FrameState,
     scene: &crate::scene::RenderSceneState,
     net: &net::NetState,
     anim: &mut crate::presentation_anim::RenderAnimState,
@@ -632,6 +699,16 @@ fn pose_script_models(
     let eye = cameras
         .fpv_view()
         .map(|(xf, _, _)| xf.translation().to_array());
+    if let Some((_, name)) = anim
+        .session_viewmodel
+        .0
+        .as_ref()
+        .and_then(|vm| vm.fpv.hands.key())
+        && locals.pilot_hands.as_deref() != Some(name)
+    {
+        locals.pilot_hands = Some(name.to_owned());
+    }
+    let in_cockpit = locals.controls.update(net);
     let skinned_ramp = lod_skinned.args();
     for entry in owners.iter() {
         let entity = entry.id;
@@ -648,10 +725,38 @@ fn pose_script_models(
         if *visibility == SceneVisibility::Hidden {
             continue;
         }
-        let entnum = owner.gentity_number.map(u32::from);
+        let close_up = if owner.current_model.0.starts_with("viewhands_player_")
+            && let Some(node) = owner.dobj_state.tree.as_ref().and_then(|tree| {
+                tree.nodes
+                    .iter()
+                    .find(|n| n.clip.as_deref() == Some("bh_player_drop") && n.state.weight > 0.)
+            }) {
+            let Some(client) = presented
+                .snapshot()
+                .and_then(|s| s.meta.for_client(local.0))
+            else {
+                continue;
+            };
+            if frame.view_subject.in_killcam()
+                || presented.external_camera()
+                || frame.settings.third_person
+                || client
+                    .linked_weapon_view
+                    .is_none_or(|view| view.entity_num != local.0.0 as i32)
+            {
+                continue;
+            }
+            if node.state.time > 0.88 {
+                locals.rope_release = Some((local.0, client.life_sequence, net.frame_clock.time()));
+            }
+            true
+        } else {
+            false
+        };
+        let entnum = owner.gentity_number.filter(|_| !close_up).map(u32::from);
 
         let slot = entnum.map(|entnum| script_scene_slot(&gfx_scene.scene, entnum));
-        let portal_views = !cell_vis.views.is_empty();
+        let portal_views = !close_up && !cell_vis.views.is_empty();
         let mut walk_hidden = entnum.is_some_and(|entnum| gfx_scene.scene.scene_ent_hidden(entnum));
         if slot.as_ref().and_then(|slot| slot.skip).is_some() && !walk_hidden && !portal_views {
             continue;
@@ -659,7 +764,10 @@ fn pose_script_models(
         let Some(skels) = presented_skels(&scene_models.0, &owner.dobj_state) else {
             continue;
         };
-        let (world, placed) = (owner.world.index(), *transform);
+        let (world, mut placed) = (owner.world.index(), *transform);
+        if close_up && let Some(eye) = eye {
+            placed.translation = Vec3::from_array(eye);
+        }
         let origin = placed.translation.to_array();
         let radius = skels
             .first()
@@ -748,6 +856,9 @@ fn pose_script_models(
                 .gaze
                 .as_ref()
                 .and_then(|gaze| gaze.pose.as_ref().zip(gaze.bones.as_deref()));
+            let seat = eye
+                .filter(|_| in_cockpit)
+                .and_then(|eye| pilot::seat(&owner.current_model.0, transform, eye));
             let hint = slot_dobj.last_asset_index;
             let index = if gaze.is_none()
                 && let Some(idx) = hint.filter(|&idx| {
@@ -757,6 +868,7 @@ fn pose_script_models(
                         &owner.dobj_state,
                         &camera_lods,
                         skin_entries,
+                        seat,
                     )
                 }) {
                 idx
@@ -766,6 +878,7 @@ fn pose_script_models(
                     &owner.dobj_state,
                     &camera_lods,
                     skin_entries,
+                    seat,
                 )
             {
                 index
@@ -785,7 +898,7 @@ fn pose_script_models(
                     .iter()
                     .map(|model| model.model.as_str())
                     .collect();
-                let Some(pre) = gpu_skin::precompute_pose(
+                let Some(mut pre) = gpu_skin::precompute_pose(
                     &skels,
                     &keys,
                     &slot_dobj.dobj,
@@ -796,6 +909,7 @@ fn pose_script_models(
                 ) else {
                     continue;
                 };
+                pre.set_seat(seat, locals.pilot_hands.as_deref());
                 let Some(gpu) =
                     gpu_skin::finish_pose(gpu_cache, &scene_models.0, &skels, &slot_dobj.dobj, pre)
                 else {
@@ -847,8 +961,8 @@ fn pose_script_models(
                 || walk_hidden || sphere_behind_frustum(origin, radius, &planes),
                 |visible| !visible,
             ),
-            lighting_origin: owner.lighting_origin_at(transform),
-            lookup_fallback: atpoint.fallback(owner.lighting_origin_at(transform), box_half),
+            lighting_origin: owner.lighting_origin_at(&placed),
+            lookup_fallback: atpoint.fallback(owner.lighting_origin_at(&placed), box_half),
             hero_lighting: persist
                 .mover_pose
                 .get(&owner.id.source_ordinal())
@@ -898,6 +1012,15 @@ fn pose_script_models(
                 .last_asset_index
                 .and_then(|idx| remap.get(idx).copied().flatten());
         }
+    }
+    if !frame.settings.third_person
+        && !presented.external_camera()
+        && !frame.view_subject.in_killcam()
+        && let Some((camera, _, _)) = cameras.fpv_view()
+    {
+        locals
+            .slide
+            .present(product, camera, net.frame_clock.time());
     }
     gpu_cache.prune();
 }
@@ -1027,6 +1150,13 @@ fn commit_script_model_draw_plan(
             continue;
         }
         let placements = plan.assets[index].gpu_surfaces.clone();
+        let pilot_bones: Vec<_> = posed
+            .gpu
+            .geometry
+            .pilot
+            .iter()
+            .map(|rig| rig.pose(&anim.script_model_pose_locals.controls))
+            .collect();
         for placement in placements {
             let part = &posed.gpu.geometry.parts[placement.source_surface];
             assert_eq!(
@@ -1037,7 +1167,15 @@ fn commit_script_model_draw_plan(
             plan.skin_jobs
                 .push(render_gpu::contracts::skinning::PackedSkinJob {
                     shape: std::sync::Arc::clone(&part.shape),
-                    bones: std::sync::Arc::clone(&posed.gpu.palettes[part.model]),
+                    bones: if let Some(index) = part.model.checked_sub(posed.gpu.palettes.len()) {
+                        std::sync::Arc::clone(&pilot_bones[index])
+                    } else if let Some(seat) = posed.gpu.geometry.seat.filter(|_| part.controls) {
+                        anim.script_model_pose_locals
+                            .controls
+                            .palette(seat, &posed.gpu.palettes[part.model])
+                    } else {
+                        std::sync::Arc::clone(&posed.gpu.palettes[part.model])
+                    },
                     ranges: std::sync::Arc::clone(&part.ranges),
                     destination: placement.first_vertex,
                     offset: [0.0; 3],

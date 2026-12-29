@@ -1,6 +1,7 @@
+use std::time::Duration;
+
 use frame::FrameState;
 
-use crate::NetState;
 use crate::authority::runtime as auth;
 use crate::client::frame_census as census;
 use crate::client::presentation::entities;
@@ -9,6 +10,7 @@ use crate::client::presentation::projectiles;
 use crate::client::runtime as client;
 use crate::signon;
 use crate::transport::master;
+use crate::{AUTHORITY_MS, AuthorityClock, NetState};
 
 // --- PreUpdate ---
 
@@ -80,12 +82,13 @@ pub fn fixed_step_and_fanout(frame: &mut FrameState, net: &mut NetState) {
     }
     let live = frame.in_match();
     let dedicated = frame.role == frame::RuntimeRole::Dedicated;
-    if live {
+    let gathers = live && !net.authority_world.is_away();
+    if gathers {
         auth::ingress_authority(frame, net);
     }
     auth::stamp_authority_edge::<2>();
-    if live {
-        auth::gather_authority_input(frame, net);
+    if gathers {
+        auth::gather_authority_input(frame, net, net.authority_clock);
     }
     auth::stamp_authority_edge::<3>();
     if live {
@@ -181,6 +184,39 @@ pub fn update_send(frame: &FrameState, net: &mut NetState) {
         client::send_pending_commands(net);
     }
     census::stamp_client_edge::<6>();
+}
+
+fn steps_ahead(frame: &FrameState, net: &NetState) -> bool {
+    frame.role == frame::RuntimeRole::Listen
+        && !frame.headless
+        && frame.in_match()
+        && frame::visual_golden::tick_limit().is_none()
+        && !frame.time_virtual.is_paused()
+        && frame.time_virtual.relative_speed() > 0.0
+        && auth::authority_should_tick(frame, net)
+}
+
+pub fn fixed_step_ready(frame: &FrameState, net: &mut NetState, due: u32) -> bool {
+    !steps_ahead(frame, net) || net.authority_world.ready(due)
+}
+
+pub fn update_early_step(frame: &FrameState, net: &mut NetState) -> Option<AuthorityClock> {
+    if !steps_ahead(frame, net) {
+        return None;
+    }
+    let speed = frame.time_virtual.relative_speed();
+    let until_due = Duration::from_millis(AUTHORITY_MS as u64)
+        .saturating_sub(frame.time_fixed.overstep())
+        .div_f32(speed);
+    net.authority_world
+        .should_depart(until_due, frame.time_real.delta())
+        .then(|| net.authority_clock.next())
+}
+
+pub fn update_start_early_step(frame: &FrameState, net: &mut NetState, clock: AuthorityClock) {
+    auth::ingress_authority(frame, net);
+    auth::gather_authority_input(frame, net, clock);
+    auth::depart_authority(net, clock);
 }
 
 pub fn update_publish_presented(frame: &FrameState, net: &mut NetState) {

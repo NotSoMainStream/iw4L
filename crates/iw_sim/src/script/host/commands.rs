@@ -45,9 +45,12 @@ pub(crate) fn register(
 }
 
 pub(crate) fn execute(world: &mut World, client: u32, command: u32) -> bool {
-    if input_iw4::command_name(command).is_none() {
+    let Some(name) = input_iw4::command_name(command) else {
         return false;
     };
+    if matches!(name, "weapnext" | "weapprev") {
+        super::vehicles::flight::missiles::switch(world, client);
+    }
     let runtime = &world.round_script;
     let Some(player) = runtime.players.get(&client) else {
         return false;

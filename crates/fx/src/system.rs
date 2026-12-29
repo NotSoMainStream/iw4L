@@ -239,6 +239,8 @@ pub struct FxSystemHost {
     pub(crate) sort_distances: Vec<(u32, f32)>,
     pub(crate) sort_epoch: u32,
 
+    pub(crate) camera_origin: Option<[f32; 3]>,
+
     pub(crate) elem_first_free: Option<usize>,
 
     pub elem_live_count: u32,
@@ -444,6 +446,7 @@ impl FxSystemHost {
             collide_cache: Default::default(),
             sort_distances: vec![(0, 0.0); FX_ELEM_POOL_CAPACITY as usize],
             sort_epoch: 0,
+            camera_origin: None,
             elem_first_free: Some(0),
             elem_live_count: 0,
             elem_alloc_failures: 0,

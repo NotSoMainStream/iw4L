@@ -48,6 +48,8 @@ struct Group {
     count: u32,
 }
 
+pub(super) const MAX_GROUP_DRAWS: u32 = 256;
+
 fn same_group(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
     a.pipeline == b.pipeline
         && a.tess == b.tess
@@ -71,6 +73,7 @@ fn groups(draws: &[PreparedExactDraw], rows: &mut Vec<Group>) {
         if let Some(group) = rows.last_mut()
             && previous.is_some_and(|prev| same_group(prev, draw))
             && group.first + group.count == slot
+            && group.count < MAX_GROUP_DRAWS
         {
             group.count += 1;
         } else {
@@ -91,23 +94,35 @@ pub(super) struct CompactedIndirect<'a> {
 }
 
 impl CompactedIndirect<'_> {
+    pub(super) fn draws_after(&self, slot: u32) -> u32 {
+        self.groups
+            .binary_search_by_key(&slot, |group| group.first)
+            .map_or(0, |index| self.groups[index].count - 1)
+    }
+
     pub(super) fn issue(&self, pass: &mut wgpu::RenderPass<'_>, batch: IndirectBatch) -> bool {
-        let Ok(index) = self
+        let Ok(start) = self
             .groups
             .binary_search_by_key(&batch.first(), |group| group.first)
         else {
             return false;
         };
-        if self.groups[index].count != batch.count() {
+        let end = batch.first() + batch.count();
+        let len = self.groups[start..].partition_point(|group| group.first < end);
+        let groups = &self.groups[start..start + len];
+        let covered: u32 = groups.iter().map(|group| group.count).sum();
+        if covered != batch.count() {
             return false;
         }
-        pass.multi_draw_indexed_indirect_count(
-            self.args,
-            ExactIndirectDraws::byte_offset(batch.first()),
-            self.counts,
-            u64::from(batch.first()) * 4,
-            batch.count(),
-        );
+        for group in groups {
+            pass.multi_draw_indexed_indirect_count(
+                self.args,
+                ExactIndirectDraws::byte_offset(group.first),
+                self.counts,
+                u64::from(group.first) * 4,
+                group.count,
+            );
+        }
         true
     }
 }

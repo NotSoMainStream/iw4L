@@ -90,6 +90,13 @@ impl BodyMeshBuild {
         );
     }
 
+    pub fn absorb(&mut self, mut other: Self) {
+        self.catalog.kits_cache = OnceLock::new();
+        self.catalog
+            .inner
+            .merge_from(&mut other.catalog.inner, ZoneOwner::UNKNOWN, false);
+    }
+
     pub fn set_animation_reference(
         &mut self,
         name: &str,

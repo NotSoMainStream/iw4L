@@ -309,6 +309,16 @@ pub(crate) fn load_field(runtime: &RoundScript, id: u64, field: &str) -> Option<
         "stairsstate" => Some(Value::string(
             ["none", "up", "down"][usize::from(actor.motion.stairs_state)],
         )),
+        "lastenemysightpos" => Some(
+            runtime
+                .sentients
+                .get(&id)
+                .and_then(|s| s.target)
+                .filter(|target| runtime.can_receive_call(target))
+                .and_then(|target| actor.sentient_info.get(&target))
+                .and_then(|info| info.last_visible_position)
+                .map_or(Value::Undefined, Value::Vector),
+        ),
         "pathgoalpos" => Some(
             actor
                 .navigation
@@ -316,6 +326,14 @@ pub(crate) fn load_field(runtime: &RoundScript, id: u64, field: &str) -> Option<
                 .map_or(Value::Undefined, Value::Vector),
         ),
         "facemotion" => Some(Value::Int(i32::from(actor.orientation.face_motion()))),
+        "engagemindist" => Some(Value::Float(actor.engagement_min[0])),
+        "engagemaxdist" => Some(Value::Float(actor.engagement_max[0])),
+        "movemode"
+            if actor.move_mode < 2
+                && actor.anim_script_kind == Some(scripted::ControlKind::Move) =>
+        {
+            Some(Value::string("run"))
+        }
         "movemode" => ["stop", "stop_soon", "walk", "run"]
             .get(usize::from(actor.move_mode))
             .map(|name| Value::string(name)),
@@ -324,12 +342,13 @@ pub(crate) fn load_field(runtime: &RoundScript, id: u64, field: &str) -> Option<
         "script" => Some(
             actor
                 .anim_script_kind
-                .map_or(Value::Undefined, |kind| Value::string(kind.name())),
+                .or(actor.previous_anim_script)
+                .map_or(Value::string("none"), |kind| Value::string(kind.name())),
         ),
         "prevscript" => Some(
             actor
                 .previous_anim_script
-                .map_or(Value::Undefined, |kind| Value::string(kind.name())),
+                .map_or(Value::string("none"), |kind| Value::string(kind.name())),
         ),
         "alertlevelint" => Some(Value::Int(i32::from(actor.alert_level))),
         "alertlevel" => Some(Value::string(
@@ -386,6 +405,7 @@ pub(crate) fn store_field(
             "teammovewaittime",
             "stairsstate",
             "facemotion",
+            "lastenemysightpos",
             "pathgoalpos",
             "doingambush",
             "desiredangle",

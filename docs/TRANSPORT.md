@@ -50,6 +50,8 @@ Keepalive and unrelated traffic never renew a request deadline.
 Shared reliable framing belongs to the connection reader; dedicated streams stop/reset on failure.
 Replaceable gameplay slots retain their oldest unsent age across replacement.
 Reliable queues refuse overload and fail the connection visibly on expiry.
+Each holds 64 rows; a campaign host's own player gets 1024, because a mission can set dozens of
+sound channels in one step.
 Bootstrap streams also retain the protocol payload and concurrency limits.
 Both endpoints use Quinn’s default congestion controller (CUBIC).
 The application never disables its congestion window after a stall.

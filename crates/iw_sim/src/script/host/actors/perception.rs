@@ -18,6 +18,7 @@ pub(crate) struct SentientInfo {
     pub visible: bool,
     pub visibility_updated_at: Option<i32>,
     pub last_visible_time: Option<i32>,
+    pub last_visible_position: Option<[f32; 3]>,
     pub attack_time: i32,
 }
 

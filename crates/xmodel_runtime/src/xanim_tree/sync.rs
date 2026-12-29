@@ -7,7 +7,6 @@ pub struct XAnimSyncTree {
     definition: Arc<XAnimTreeDefinition>,
     groups: Vec<Option<XAnimNodeId>>,
     looping: Vec<bool>,
-    children: Vec<Vec<usize>>,
 }
 
 impl XAnimSyncTree {
@@ -21,12 +20,8 @@ impl XAnimSyncTree {
         }
         let mut groups = vec![None; nodes.len()];
         let mut looping = vec![false; nodes.len()];
-        let mut children = vec![Vec::new(); nodes.len()];
         for (node, entry) in nodes.iter().enumerate() {
             let inherited = entry.parent.and_then(|parent| groups[parent.0 as usize]);
-            if let Some(parent) = entry.parent {
-                children[parent.0 as usize].push(node);
-            }
             let mode = flags[node] & 3;
             if mode == 3 {
                 return Err(XAnimTreeError::ConflictingSyncMode { node });
@@ -52,7 +47,6 @@ impl XAnimSyncTree {
             definition,
             groups,
             looping,
-            children,
         })
     }
 
@@ -86,27 +80,28 @@ impl XAnimSyncTree {
         self.group(node).map(|root| self.looping[root.0 as usize])
     }
 
-    fn frequencies(&self, runtime: &XAnimTreeRuntime) -> Vec<f32> {
-        let mut frequencies = vec![0.0; self.groups.len()];
-        for node in (0..self.groups.len()).rev() {
-            if let XAnimNodeKind::Leaf { clip, .. } = &self.definition.nodes[node].kind {
-                frequencies[node] = clip.frequency();
-            } else {
-                let mut weight = 0.0;
-                let mut frequency = 0.0;
-                for &child in &self.children[node] {
-                    let state = runtime.states[child];
-                    if state.weight != 0.0 && frequencies[child] != 0.0 {
-                        weight += state.weight;
-                        frequency += frequencies[child] * state.rate * state.weight;
-                    }
-                }
-                if weight != 0.0 {
-                    frequencies[node] = frequency / weight;
-                }
+    fn frequency(&self, runtime: &XAnimTreeRuntime, node: usize) -> f32 {
+        if let XAnimNodeKind::Leaf { clip, .. } = &self.definition.nodes[node].kind {
+            return clip.frequency();
+        }
+        let mut weight = 0.0;
+        let mut frequency = 0.0;
+        for child in runtime.children_of(node) {
+            let state = runtime.states[child];
+            if state.weight == 0.0 {
+                continue;
+            }
+            let child = self.frequency(runtime, child);
+            if child != 0.0 {
+                weight += state.weight;
+                frequency += child * state.rate * state.weight;
             }
         }
-        frequencies
+        if weight != 0.0 {
+            frequency / weight
+        } else {
+            0.0
+        }
     }
 
     pub fn greatest_goal_descendant(
@@ -122,7 +117,7 @@ impl XAnimSyncTree {
         }
         let mut best = None;
         let mut weight = 0.0;
-        for &child in &self.children[node.0 as usize] {
+        for child in runtime.children_of(node.0 as usize) {
             if runtime.states[child].goal_weight > weight
                 && let Some(leaf) =
                     self.greatest_goal_descendant(runtime, XAnimNodeId(child as u16))
@@ -140,7 +135,7 @@ impl XAnimTreeRuntime {
     /// frequency, while their individual rates contribute to that average.
     pub fn sync_clock_rate(&self, sync: &XAnimSyncTree, node: XAnimNodeId) -> f32 {
         let source = sync.group(node).unwrap_or(node);
-        let mut rate = sync.frequencies(self)[source.0 as usize];
+        let mut rate = sync.frequency(self, source.0 as usize);
         let mut ancestor = Some(source);
         while let Some(at) = ancestor {
             let state = self.states[at.0 as usize];
@@ -190,7 +185,7 @@ impl XAnimTreeRuntime {
             has_time[node] = active[node]
                 && match &self.definition.nodes[node].kind {
                     XAnimNodeKind::Leaf { clip, .. } => clip.frequency() != 0.0,
-                    _ => sync.children[node].iter().any(|&child| has_time[child]),
+                    _ => self.children_of(node).any(|child| has_time[child]),
                 };
         }
         for node in 0..self.states.len() {
@@ -230,72 +225,69 @@ impl XAnimTreeRuntime {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err(XAnimTreeError::NonFiniteState { node: 0 });
         }
-        let mut active = vec![false; self.states.len()];
-        let mut rates = vec![0.0; self.states.len()];
-        for node in 0..self.states.len() {
-            let parent = self.definition.nodes[node].parent;
-            let state = &self.states[node];
-            active[node] =
-                state.weight != 0.0 && parent.is_none_or(|parent| active[parent.0 as usize]);
-            rates[node] = if active[node] {
-                state.rate * parent.map_or(1.0, |parent| rates[parent.0 as usize])
-            } else {
-                0.0
-            };
-        }
-        let frequencies = sync.frequencies(self);
-        for node in 0..self.states.len() {
-            if !active[node] {
+        let definition = self.definition.clone();
+        let mut open: Vec<_> = definition.roots().map(|node| (node, 1.0, 0.0)).collect();
+        while let Some((node, parent_rate, group_speed)) = open.pop() {
+            let state = self.states[node];
+            if state.weight == 0.0 {
                 continue;
             }
+            let rate = state.rate * parent_rate;
             let id = XAnimNodeId(node as u16);
-            if let Some(root) = sync.group(id) {
-                if root != id {
-                    let root_state = self.states[root.0 as usize];
-                    if frequencies[root.0 as usize] * rates[root.0 as usize] * seconds == 0.0 {
-                        continue;
-                    }
+            let group = sync.group(id);
+            let mut speed = group_speed;
+            if let Some(root) = group.filter(|&root| root != id) {
+                if speed * seconds != 0.0 {
+                    let root = self.states[root.0 as usize];
                     let state = &mut self.states[node];
-                    if state.old_time != root_state.old_time
-                        || state.old_cycle_count != root_state.old_cycle_count
-                    {
-                        state.old_time = root_state.old_time;
-                        state.old_cycle_count = root_state.old_cycle_count;
-                    }
-                    state.time = root_state.time;
-                    state.cycle_count = root_state.cycle_count;
-                    continue;
+                    state.old_time = root.old_time;
+                    state.old_cycle_count = root.old_cycle_count;
+                    state.time = root.time;
+                    state.cycle_count = root.cycle_count;
                 }
-            } else if !matches!(self.definition.nodes[node].kind, XAnimNodeKind::Leaf { .. }) {
-                continue;
+            } else if group.is_some()
+                || matches!(definition.nodes[node].kind, XAnimNodeKind::Leaf { .. })
+            {
+                speed = sync.frequency(self, node) * rate;
+                self.advance_clock(node, speed, seconds, sync)?;
             }
-            let delta = frequencies[node] * rates[node] * seconds;
-            // Avoid an unbounded subtraction loop for an unrepresentable clock
-            // advance. Normal frames are several orders of magnitude smaller.
-            if !delta.is_finite() {
-                return Err(XAnimTreeError::NonFiniteState { node });
-            }
-            if delta > 65535.0 {
-                return Err(XAnimTreeError::ClockAdvanceOutOfRange { node });
-            }
-            let looping = sync
-                .looping(id)
-                .unwrap_or_else(|| self.leaf_clip(id).unwrap().looping);
-            let state = &mut self.states[node];
-            let (mut time, cycle) = advance_leaf_time(
-                state.time,
-                state.cycle_count,
-                1.0,
-                frequencies[node] * rates[node],
-                seconds,
-                looping,
+            open.extend(
+                definition.children[node]
+                    .iter()
+                    .map(|&child| (usize::from(child), rate, speed)),
             );
-            if !looping && time == 1.0 && state.old_time < anim_iw4::XANIM_NONLOOP_END_PARK {
-                time = anim_iw4::XANIM_NONLOOP_END_PARK;
-            }
-            state.time = time;
-            state.cycle_count = cycle;
         }
+        Ok(())
+    }
+
+    fn advance_clock(
+        &mut self,
+        node: usize,
+        speed: f32,
+        seconds: f32,
+        sync: &XAnimSyncTree,
+    ) -> Result<(), XAnimTreeError> {
+        let delta = speed * seconds;
+        // Avoid an unbounded subtraction loop for an unrepresentable clock
+        // advance. Normal frames are several orders of magnitude smaller.
+        if !delta.is_finite() {
+            return Err(XAnimTreeError::NonFiniteState { node });
+        }
+        if delta > 65535.0 {
+            return Err(XAnimTreeError::ClockAdvanceOutOfRange { node });
+        }
+        let id = XAnimNodeId(node as u16);
+        let looping = sync
+            .looping(id)
+            .unwrap_or_else(|| self.leaf_clip(id).unwrap().looping);
+        let state = &mut self.states[node];
+        let (mut time, cycle) =
+            advance_leaf_time(state.time, state.cycle_count, 1.0, speed, seconds, looping);
+        if !looping && time == 1.0 && state.old_time < anim_iw4::XANIM_NONLOOP_END_PARK {
+            time = anim_iw4::XANIM_NONLOOP_END_PARK;
+        }
+        state.time = time;
+        state.cycle_count = cycle;
         Ok(())
     }
 }

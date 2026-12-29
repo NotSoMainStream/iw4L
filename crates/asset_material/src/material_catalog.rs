@@ -176,6 +176,10 @@ impl MaterialCatalog {
             .map(crate::WalkLocalMaterialIndex::from_walk)
     }
 
+    pub fn missing_material_name(&self, slot: impl Into<AssetPointerIdentity>) -> Option<&str> {
+        self.link.missing_material(slot)
+    }
+
     pub fn image_index(&self, slot: Ptr) -> Option<usize> {
         self.link.resolve(LinkKind::Image, slot)
     }
@@ -589,6 +593,54 @@ impl MaterialCatalog {
             .collect()
     }
 
+    pub fn into_subset(mut self, keep: &std::collections::BTreeSet<usize>) -> (Self, Vec<usize>) {
+        let mut images: Vec<_> = std::mem::take(&mut self.defs.images)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut image_ids = vec![None; images.len()];
+        let mut kept_images = Vec::new();
+        let mut order = Vec::new();
+        let mut materials = Vec::new();
+        for (index, mut material) in std::mem::take(&mut self.defs.materials)
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| keep.contains(index))
+        {
+            for texture in &mut material.textures {
+                texture.image = texture.image.and_then(|old| {
+                    if let Some(image) = images.get_mut(old)?.take() {
+                        image_ids[old] = Some(kept_images.len());
+                        kept_images.push(image);
+                    }
+                    image_ids[old]
+                });
+            }
+            order.push(index);
+            materials.push(material);
+        }
+        let techsets: std::collections::HashSet<_> = materials
+            .iter()
+            .flat_map(|material| {
+                let name = material.technique_set.as_str();
+                [
+                    (material.namespace, name.to_owned()),
+                    (
+                        material.namespace,
+                        alternate_techset_name(material.namespace, name),
+                    ),
+                ]
+            })
+            .collect();
+        self.defs
+            .techsets
+            .retain(|facts| techsets.contains(&(facts.namespace, facts.name.as_str().to_owned())));
+        self.defs.images = kept_images;
+        self.defs.materials = materials;
+        self.names = Default::default();
+        (self, order)
+    }
+
     pub fn absorb_missing_reals(&mut self, donor: MaterialCatalog) {
         let MaterialCatalog {
             defs:
@@ -975,15 +1027,16 @@ impl MaterialCatalog {
         }))
     }
 
-    fn reference_material_index(&self, s: &ZoneStream<'_>) -> Option<usize> {
-        let name = s
-            .latest_material()?
+    fn latest_material_reference(s: &ZoneStream<'_>) -> Option<AssetRef> {
+        s.latest_material()?
             .name
             .and_then(|name| s.cstr(name).ok())
-            .map(AssetRef::decode)?;
-        if !name.is_reference() {
-            return None;
-        }
+            .map(AssetRef::decode)
+            .filter(AssetRef::is_reference)
+    }
+
+    fn reference_material_index(&self, s: &ZoneStream<'_>) -> Option<usize> {
+        let name = Self::latest_material_reference(s)?;
         let namespace = self.capture_ns?;
         self.materials
             .iter()
@@ -1358,6 +1411,11 @@ impl AssetLinkSink for MaterialCatalog {
                     .capture_material(s)
                     .or_else(|| self.reference_material_index(s))
                 else {
+                    if let Some(name) = Self::latest_material_reference(s) {
+                        for slot in [Some(slot), insert_slot, header].into_iter().flatten() {
+                            self.link.note_missing_material(slot, name.as_str());
+                        }
+                    }
                     self.note_capture_gap();
                     return Ok(());
                 };

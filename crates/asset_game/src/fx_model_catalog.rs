@@ -138,6 +138,12 @@ impl FxModelCatalog {
         self.entries.retain(|key, _| hints.contains(key));
     }
 
+    pub fn material_keys(&self) -> impl Iterator<Item = &asset_core::MaterialKey> {
+        self.entries
+            .values()
+            .flat_map(|entry| entry.material_keys.iter().flatten())
+    }
+
     pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
         for entry in self.entries.values_mut() {
             entry.resolve_materials(materials);

@@ -185,7 +185,9 @@ impl SimWeaponContent {
             if id as usize >= names.len() {
                 return Err("unknown weapon alias");
             }
-            result.weapon_script_aliases.insert(name, id);
+            result
+                .weapon_script_aliases
+                .insert(name.to_ascii_lowercase(), id);
         }
         result.weapon_script_names = names.into();
         result.weapon_setups = setups.into();

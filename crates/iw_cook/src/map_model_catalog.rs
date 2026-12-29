@@ -57,6 +57,9 @@ impl MapXModelCatalog {
         }
         Some(self.meshes.remove(index))
     }
+    pub fn into_scene_assets(self) -> MapXModelSceneCatalog {
+        self.scene_assets
+    }
     pub fn set_capture_zone(&mut self, zone: asset_core::ZoneOwner) {
         self.scene_assets.set_capture_zone(zone);
     }

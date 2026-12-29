@@ -691,6 +691,7 @@ pub(super) struct PortalScene<'a, 'input> {
     pub(super) retained_runs: &'a super::encode::RetainedPassRuns,
     pub(super) samples: u32,
     pub(super) diagnostics: Option<&'a DiagnosticsRecorder>,
+    pub(super) recorded: &'a mut crate::resources::commands::CommandBatch,
 }
 
 impl PortalScene<'_, '_> {
@@ -713,6 +714,14 @@ impl PortalScene<'_, '_> {
             );
             span.end(encoder);
             if self.retained_runs.has_late() {
+                let next =
+                    self.input
+                        .device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("native scene late"),
+                        });
+                self.recorded
+                    .finish_encoder(std::mem::replace(encoder, next));
                 let span = self.diagnostics.time_span(encoder, "portal_v0_resolve");
                 let ready = resolve(encoder);
                 span.end(encoder);

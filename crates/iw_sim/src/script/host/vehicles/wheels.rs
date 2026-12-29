@@ -1,9 +1,9 @@
 use super::*;
 
 const MASK_WHEEL_PHYSICS: u32 = 0x0080_0211;
-const MASK_WHEEL_STATIC: u32 = 0x211;
+pub(super) const MASK_WHEEL_STATIC: u32 = 0x211;
 
-const NAMES: [&str; 6] = [
+pub(super) const NAMES: [&str; 6] = [
     "front_left",
     "front_right",
     "back_left",

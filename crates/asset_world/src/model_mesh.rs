@@ -210,6 +210,13 @@ impl MapXModelSceneCatalog {
         self.assets.get(name)
     }
 
+    pub fn captured_mut(&mut self, name: &str) -> Option<&mut ModelSkel> {
+        match self.assets.get_mut(name)? {
+            MapXModelSceneAsset::Captured { skel, .. } => Some(Arc::make_mut(skel)),
+            MapXModelSceneAsset::Unavailable { .. } => None,
+        }
+    }
+
     pub fn resolve_surface_materials(
         &mut self,
         walk_local_ids: &[Option<usize>],

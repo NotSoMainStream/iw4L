@@ -374,7 +374,7 @@ pub fn register_feature_commands(registry: &mut crate::ConsoleRegistry, maps: &[
         ),
         (
             "wait",
-            "wait [seconds|<n>t|world|spawn|torn|ambient|progression] — pause the console FIFO; <n>t = n authority ticks; world = scene.spawned; spawn = AppScreen::InGame; torn = match scope absent and scene.spawned false (after match retirement); ambient = MapAmbientBooted; progression = native account content ready",
+            "wait [seconds|<n>t|notify <name> [<n>t]|world|spawn|torn|ambient|progression] — pause the console FIFO; <n>t = n authority ticks; notify = the level script sent <name>, or n ticks passed (needs IW4L_PROBE); world = scene.spawned; spawn = AppScreen::InGame; torn = match scope absent and scene.spawned false (after match retirement); ambient = MapAmbientBooted; progression = native account content ready",
         ),
     ] {
         if registry.resolve(name).is_none() {

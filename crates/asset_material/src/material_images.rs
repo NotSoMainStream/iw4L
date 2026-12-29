@@ -802,6 +802,19 @@ pub fn load_or_decode_iwi_texture_native(
     Ok(wrap_mips(&mips, data, wrap))
 }
 
+pub fn decode_iwi_texture(bytes: &[u8], sampler_state: u8) -> Result<TextureData, String> {
+    let mut mips = decode_iwi_mips(bytes)?;
+    let wrap = WrapRecipe {
+        sampler_state,
+        is_normal: false,
+        alpha_test_color: false,
+        force_linear: true,
+        use_srgb_reads: false,
+    };
+    let data = mips.take_payload();
+    Ok(wrap_mips(&mips, data, wrap))
+}
+
 fn fill_opaque_alpha(format: TextureFormat, data: &mut [u8]) {
     match format {
         TextureFormat::Bc2RgbaUnorm | TextureFormat::Bc2RgbaUnormSrgb => {

@@ -978,6 +978,9 @@ pub struct PlayerSlot {
     pub object: u64,
     pub turret_attack_held: bool,
     pub movement_input: [i8; 2],
+    pub held_buttons: u32,
+    pub pressed_buttons: u32,
+    pub(crate) piloting: Option<super::vehicles::flight::Pilot>,
     pub begun: bool,
     pub sessionstate: Arc<str>,
     pub dvars: BTreeMap<Arc<str>, Arc<str>>,
@@ -1034,6 +1037,9 @@ impl PlayerSlot {
             object,
             turret_attack_held: false,
             movement_input: [0; 2],
+            held_buttons: 0,
+            pressed_buttons: 0,
+            piloting: None,
             begun: false,
             sessionstate: "spectator".into(),
             dvars: BTreeMap::new(),
@@ -1573,6 +1579,9 @@ pub(crate) fn link_parent_pose(
 }
 
 pub(crate) fn link_player(world: &mut World, client: u32, link: PlayerLink) {
+    let Some(link) = super::vehicles::flight::reserve_seat(world, client, link) else {
+        return;
+    };
     let id = ClientId(client);
     if world.client_meta(id).is_some() {
         world.client_meta_mut(id).controls.linked = true;

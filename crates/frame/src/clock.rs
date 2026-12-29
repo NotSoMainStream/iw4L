@@ -155,6 +155,13 @@ impl Time<Fixed> {
     pub fn accumulate(&mut self, delta: Duration) {
         self.context.pending += delta;
     }
+    pub fn steps_due(&self) -> u32 {
+        (self.context.pending.as_nanos() / self.context.step.as_nanos()) as u32
+    }
+    pub fn hold(&mut self) {
+        let short = self.context.step - Duration::from_nanos(1);
+        self.context.pending = self.context.pending.min(short);
+    }
     pub fn next_step(&mut self) -> bool {
         if self.context.pending < self.context.step {
             return false;

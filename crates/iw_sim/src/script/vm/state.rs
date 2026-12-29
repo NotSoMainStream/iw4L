@@ -9,6 +9,7 @@ pub(crate) struct Frame {
     pub(crate) stack_base: usize,
     pub(crate) receiver: Value,
     pub(crate) locals: Vec<Value>,
+    pub(crate) has_endon: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]

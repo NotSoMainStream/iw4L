@@ -958,6 +958,9 @@ fn relay_hello(
 
 pub fn arm_master_bridge(frame: &FrameState, net: &mut crate::NetState) {
     if let Some(bridge) = net.master_bridge.as_ref() {
+        if net.udp_authority_hub.is_some() && net.udp_client_link.is_some() {
+            return;
+        }
         let Some(hello) = relay_hello(
             net.authority_world.as_ref(),
             &net.client_level,
@@ -1457,16 +1460,10 @@ fn apply_master_lifecycle(net: &mut crate::NetState) {
     {
         let occupied: Vec<_> = net
             .authority_world
-            .as_ref()
-            .map(|authority| {
-                authority
-                    .0
-                    .clients_scoreboard()
-                    .into_iter()
-                    .map(|(client, _)| client.0)
-                    .collect()
-            })
-            .unwrap_or_else(Vec::new);
+            .clients()
+            .into_iter()
+            .map(|client| client.0)
+            .collect();
         hub.reconcile_relay_membership(state.members(), state.identity().member_id, &occupied);
     }
     for fact in bridge.drain_facts() {

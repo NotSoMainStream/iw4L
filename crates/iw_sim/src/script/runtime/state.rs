@@ -233,6 +233,7 @@ round_host! {
         pub(crate) blasts: Vec<host::entity_damage::ScriptBlast>,
         pub hits: Vec<host::entity_damage::ScriptHit>,
         pub(crate) grenade_touches: Vec<host::triggers::GrenadeTouch>,
+        pub(crate) wrecks: VecDeque<host::vehicles::flight::wreck::Wreck>,
         pub(crate) vehicles: BTreeMap<u64, host::vehicles::Heli>,
         pub(crate) planes: BTreeMap<u64, host::vehicles::Plane>,
         pub extensions: crate::script::extensions::RoundExtensions,
@@ -249,6 +250,7 @@ pub struct FlatVmRows {
     pub fault: Option<Fault>,
     pub(crate) fault_reported: bool,
     pub(crate) errors: BTreeMap<(String, String), u64>,
+    pub(super) step_errors: (i64, usize),
     /// Deleted objects keep their fields until the end of their deletion frame.
     pub(crate) dead: std::collections::BTreeSet<u64>,
     pub(crate) dying: Vec<u64>,

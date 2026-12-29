@@ -141,6 +141,10 @@ impl IndirectBatch {
         flushed
     }
 
+    pub(super) fn extend(&mut self, count: u32) {
+        self.count = self.count.saturating_add(count);
+    }
+
     pub(super) fn take(&mut self) -> Option<IndirectBatch> {
         let done = *self;
         self.count = 0;

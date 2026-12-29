@@ -30,6 +30,8 @@ pub struct XAnimNodeDefinition {
 #[derive(Clone, Debug)]
 pub struct XAnimTreeDefinition {
     nodes: Vec<XAnimNodeDefinition>,
+    children: Vec<Vec<u16>>,
+    roots: Vec<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,7 +66,7 @@ impl XAnimTreeDefinition {
         if nodes.len() > u16::MAX as usize {
             return Err(XAnimTreeError::TooManyNodes { count: nodes.len() });
         }
-        let mut has_child = vec![false; nodes.len()];
+        let mut children = vec![Vec::new(); nodes.len()];
         for (node, definition) in nodes.iter().enumerate() {
             if let Some(XAnimNodeId(parent)) = definition.parent {
                 let parent = parent as usize;
@@ -74,15 +76,22 @@ impl XAnimTreeDefinition {
                 if parent >= node {
                     return Err(XAnimTreeError::ParentNotBeforeChild { node, parent });
                 }
-                has_child[parent] = true;
+                children[parent].push(node as u16);
             }
         }
         for (node, definition) in nodes.iter().enumerate() {
-            if matches!(definition.kind, XAnimNodeKind::Leaf { .. }) && has_child[node] {
+            if matches!(definition.kind, XAnimNodeKind::Leaf { .. }) && !children[node].is_empty() {
                 return Err(XAnimTreeError::LeafHasChildren { node });
             }
         }
-        Ok(Self { nodes })
+        let roots = (0..nodes.len() as u16)
+            .filter(|&node| nodes[usize::from(node)].parent.is_none())
+            .collect();
+        Ok(Self {
+            nodes,
+            children,
+            roots,
+        })
     }
 
     pub fn one_leaf(clip: Arc<AnimClip>, parts: Option<PartBits>) -> Arc<Self> {
@@ -93,6 +102,10 @@ impl XAnimTreeDefinition {
             }])
             .expect("one leaf is a valid XAnim definition"),
         )
+    }
+
+    fn roots(&self) -> impl Iterator<Item = usize> + '_ {
+        self.roots.iter().map(|&node| usize::from(node))
     }
 
     pub fn nodes(&self) -> &[XAnimNodeDefinition] {
@@ -441,13 +454,33 @@ impl XAnimTreeRuntime {
         clip.duration() * normalized
     }
 
+    pub fn copy_from(&mut self, source: &Self) {
+        self.definition = source.definition.clone();
+        self.states.clone_from(&source.states);
+    }
+
+    pub(crate) fn weighted_nodes(&self) -> Vec<usize> {
+        let mut found: Vec<_> = self
+            .definition
+            .roots()
+            .filter(|&node| self.states[node].weight != 0.0)
+            .collect();
+        let mut at = 0;
+        while let Some(&node) = found.get(at) {
+            found.extend(
+                self.children_of(node)
+                    .filter(|&child| self.states[child].weight != 0.0),
+            );
+            at += 1;
+        }
+        found.sort_unstable();
+        found
+    }
+
     fn children_of(&self, parent: usize) -> impl Iterator<Item = usize> + '_ {
-        self.definition
-            .nodes
+        self.definition.children[parent]
             .iter()
-            .enumerate()
-            .filter(move |(_, def)| def.parent.is_some_and(|p| p.0 as usize == parent))
-            .map(|(i, _)| i)
+            .map(|&child| usize::from(child))
     }
 
     fn collect_node<'a>(

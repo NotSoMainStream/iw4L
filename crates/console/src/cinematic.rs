@@ -509,10 +509,7 @@ pub(crate) fn sync_script_cinematic(
     scene: &RenderSceneState,
     console: &mut ConsoleDomain,
 ) {
-    let current = net
-        .authority_world
-        .as_ref()
-        .and_then(|authority| authority.0.cinematic());
+    let current = net.authority_world.cinematic();
     let local = net.local_present_client.0;
     if let Some(request_id) = console.script_playback.finished
         && (current

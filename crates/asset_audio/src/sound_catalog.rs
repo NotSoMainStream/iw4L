@@ -182,6 +182,46 @@ impl SoundCatalog {
         self.absorb_tables(other);
     }
 
+    pub fn into_reachable<'a>(
+        mut self,
+        game: FamilyId,
+        roots: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let mut pending: Vec<usize> = roots
+            .into_iter()
+            .filter_map(|alias| self.index_in(game, alias))
+            .collect();
+        let mut keep = std::collections::BTreeSet::new();
+        let mut keep_loaded = std::collections::BTreeSet::new();
+        while let Some(index) = pending.pop() {
+            if !keep.insert(index) {
+                continue;
+            }
+            for alias in &self.sounds[index].aliases {
+                keep_loaded.extend(alias.loaded.bound_index());
+                pending.extend(
+                    [&alias.secondary, &alias.chain]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|name| self.index_in(game, name)),
+                );
+            }
+        }
+        let mut kept = Self::default();
+        for (index, sound) in std::mem::take(&mut self.sounds).into_iter().enumerate() {
+            if keep.contains(&index) {
+                kept.register_sound(sound);
+            }
+        }
+        for (index, loaded) in std::mem::take(&mut self.loaded).into_iter().enumerate() {
+            if keep_loaded.contains(&index) {
+                kept.register_loaded(loaded);
+            }
+        }
+        kept.curves = self.curves;
+        kept
+    }
+
     fn absorb_tables(&mut self, other: SoundCatalog) {
         for (key, data) in other.rawfiles {
             self.rawfiles.entry(key).or_insert(data);

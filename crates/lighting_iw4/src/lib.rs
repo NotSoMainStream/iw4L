@@ -45,11 +45,11 @@ pub use atapoint::{
 };
 pub use cull::{
     DYN_ENT_PRIMARY_LIGHT_LINK_DIST2_INIT, DynEntPrimaryLightLink, LightRegionAxis,
-    LightRegionHull, LightRegionHulls, NonSunPrimaryWalkTrace, PrimaryLightCull,
-    cull_box_from_cone, cull_box_from_conic_section_of_sphere, cull_box_from_light_region_hull,
+    LightRegionHull, LightRegionHulls, PrimaryLightCull, cull_box_from_cone,
+    cull_box_from_conic_section_of_sphere, cull_box_from_light_region_hull,
     cull_box_from_primary_light, cull_box_from_sphere, cull_point_from_cone_expanded,
     cull_point_from_light_region_hull, dyn_ent_primary_light_link_dist2, light_region_culls_box,
-    light_region_culls_point, lighting_query_box_half, non_sun_primary_light_walk_trace,
+    light_region_culls_point, lighting_query_box_half,
 };
 pub use dlight::{
     R_DLIGHT_BACKEND_MAX, R_DLIGHT_LIMIT_DEFAULT, R_DLIGHT_LIMIT_MAX, SceneDlight,

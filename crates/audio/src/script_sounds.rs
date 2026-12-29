@@ -12,8 +12,17 @@ struct TrackedSound {
     voice: CueHandle,
 }
 
+struct SilentSound {
+    request_id: u64,
+    completion_client: sim::ClientId,
+    done: u32,
+}
+
+const SILENT_TICKS: u32 = 40;
+
 #[derive(Default)]
 pub(crate) struct ScriptSounds {
+    silent: Vec<SilentSound>,
     pending: Vec<sim::ScriptAudioCommand>,
     voices: Vec<TrackedSound>,
 }
@@ -36,6 +45,38 @@ pub(crate) fn update(
         }
     }
     let local = net.local_present_client.0;
+    if audio.silent {
+        let tick = net.authority_clock.tick;
+        for command in std::mem::take(&mut audio.script_sounds.pending) {
+            if let sim::ScriptAudioCommand::EntitySound {
+                request_id,
+                completion_client,
+                ..
+            } = command
+                && completion_client == local
+                && frame.role == frame::RuntimeRole::Listen
+            {
+                audio.script_sounds.silent.push(SilentSound {
+                    request_id,
+                    completion_client,
+                    done: tick.wrapping_add(SILENT_TICKS),
+                });
+            }
+        }
+        audio.script_sounds.silent.retain(|sound| {
+            tick.wrapping_sub(sound.done) >= u32::MAX / 2
+                || net
+                    .action_inbox
+                    .push(
+                        sound.completion_client,
+                        sim::ClientAction::SoundDone {
+                            request_id: sound.request_id,
+                        },
+                    )
+                    .is_err()
+        });
+        return;
+    }
     audio.script_sounds.voices.retain(|sound| {
         if sound.voice.primary_active() {
             return true;

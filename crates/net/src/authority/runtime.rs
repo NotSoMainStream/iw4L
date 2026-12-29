@@ -95,10 +95,7 @@ impl AuthorityLoadHold {
 pub fn authority_should_tick(frame: &FrameState, net: &NetState) -> bool {
     frame.role.runs_authority()
         && frame::visual_golden::tick_limit().is_none_or(|limit| net.authority_clock.tick < limit)
-        && net
-            .authority_world
-            .as_ref()
-            .is_some_and(|world| world.0.clip_brush_count() > 0)
+        && net.authority_world.has_playable_world()
         && !net.authority_load_hold.0
 }
 
@@ -163,6 +160,15 @@ pub(crate) fn advance_authority_clock(net: &mut NetState) {
 
 pub(crate) fn ingress_authority(frame: &FrameState, net: &mut NetState) {
     if frame.role.runs_client() {
+        if net
+            .authority_world
+            .as_ref()
+            .is_some_and(|world| world.0.runtime_profile() == asset_core::RuntimeProfile::Campaign)
+        {
+            net.reliable_hub
+                .queue_mut(net.local_present_client.0)
+                .widen_for_solo();
+        }
         net.reliable_hub
             .ack(net.local_present_client.0, net.client_reliable_ack.0);
     }
@@ -183,7 +189,11 @@ pub(crate) fn ingress_authority(frame: &FrameState, net: &mut NetState) {
     }
 }
 
-pub(crate) fn gather_authority_input(frame: &FrameState, net: &mut NetState) {
+pub(crate) fn gather_authority_input(
+    frame: &FrameState,
+    net: &mut NetState,
+    clock: crate::AuthorityClock,
+) {
     net.pending_connection_faults
         .0
         .extend(net.reliable_hub.overflowed_clients().map(|client| {
@@ -198,7 +208,7 @@ pub(crate) fn gather_authority_input(frame: &FrameState, net: &mut NetState) {
             .map(|client| (client, "ActionQueueOverflow: outcome unknown".to_owned())),
     );
     let mut actions = net.action_inbox.gather();
-    let gathered = net.cmd_inbox.take_for_tick(net.authority_clock.time_ms);
+    let gathered = net.cmd_inbox.take_for_tick(clock.time_ms);
 
     net.client_shot_samples.0.clear();
     for (client, command_time, sample) in gathered.samples {
@@ -240,21 +250,23 @@ pub(crate) fn gather_authority_input(frame: &FrameState, net: &mut NetState) {
 }
 
 pub(crate) fn step_authority(frame: &mut FrameState, net: &mut NetState) {
-    let Some(world) = net.authority_world.as_mut() else {
+    let stepped = if net.authority_world.is_away() {
+        net.authority_world.land()
+    } else {
+        net.pending_authority_input.0.take().and_then(|input| {
+            net.authority_world
+                .step(sim::Tick(net.authority_clock.tick), input)
+        })
+    };
+    let Some(stepped) = stepped else {
         return;
     };
-    let Some(input) = net.pending_authority_input.0.take() else {
-        return;
-    };
-
-    let stepped = sim::try_step(
-        &mut world.0,
-        sim::Tick(net.authority_clock.tick),
-        &input,
-        crate::AUTHORITY_MS,
-    );
     let Ok(result) = stepped else {
-        if let Some(fault) = world.0.take_script_fault() {
+        if let Some(fault) = net
+            .authority_world
+            .as_mut()
+            .and_then(|world| world.0.take_script_fault())
+        {
             perf::instant!("gsc_terminal_fault", "iw4l.sim",
                 "module" => fault.location.module.as_str(), "function" => fault.location.function.as_str(),
                 "fault" => fault.message.as_str());
@@ -268,6 +280,17 @@ pub(crate) fn step_authority(frame: &mut FrameState, net: &mut NetState) {
         return;
     };
     net.pending_step_result.0 = Some(result);
+}
+
+pub(crate) fn depart_authority(net: &mut NetState, clock: crate::AuthorityClock) {
+    let Some(input) = net.pending_authority_input.0.take() else {
+        return;
+    };
+    net.authority_world.depart(
+        sim::Tick(clock.tick),
+        input,
+        net.local_account.as_ref().map(|account| account.id),
+    );
 }
 
 pub(crate) fn publish_server_tick(net: &mut NetState) {
@@ -356,7 +379,7 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
     }
 
     let runs_client = frame.role.runs_client();
-    let local_id = (runs_client && !frame.headless).then_some(net.local_present_client.0);
+    let local_id = runs_client.then_some(net.local_present_client.0);
     let mut listen_snapshot = tick.snapshot.clone();
     let mut seat_applied = 0i32;
     let mut seat_lookup_tick = None;

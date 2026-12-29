@@ -46,6 +46,8 @@ pub struct LocalEntitySlot {
     pub colors: [[f32; 4]; 5],
 
     pub own_shot: bool,
+
+    pub barrel: Option<(u32, u16)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -60,6 +62,10 @@ impl LocalEntityPool {
 
     pub fn live(&self) -> &[LocalEntitySlot] {
         &self.live
+    }
+
+    pub fn live_mut(&mut self) -> &mut [LocalEntitySlot] {
+        &mut self.live
     }
 
     pub fn live_count(&self) -> usize {

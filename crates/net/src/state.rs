@@ -2,10 +2,10 @@ use frame::{EventJournal, JournalCursor, RuntimeRole, Tracked};
 
 use crate::authority::inbox::{AuthorityClock, ClientActionInbox, ClientCommandInbox};
 use crate::authority::runtime::{
-    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples, LastAuthorityRoster,
-    NetDiagnostics, PendingAcks, PendingAuthorityInput, PendingConnectionFaults, PendingStepResult,
-    ServerTick,
+    AuthorityInputGate, AuthorityLoadHold, ClientShotSamples, LastAuthorityRoster, NetDiagnostics,
+    PendingAcks, PendingAuthorityInput, PendingConnectionFaults, PendingStepResult, ServerTick,
 };
+use crate::authority::slot::AuthoritySlot;
 use crate::client::frame_clock::{FrameClock, GameActive};
 use crate::client::input::{ClientActionInput, LookState};
 use crate::client::presentation::entities::{CEntityRetired, CEntitySlots, SelectedEntityTick};
@@ -186,7 +186,7 @@ pub struct NetState {
     pub pending_master_menu_action: PendingMasterMenuAction,
     pub(crate) reported_authority_progress: Option<(u64, frame::MatchKey, sim::Tick)>,
     pub(crate) hosted_world_start: Option<(u64, frame::MatchKey)>,
-    pub authority_world: Option<AuthorityWorld>,
+    pub authority_world: AuthoritySlot,
     pub master_browser: Option<MasterBrowser>,
     pub master_bridge: Option<MasterBridge>,
     pub community_player_counts: Option<CommunityPlayerCounts>,
@@ -301,7 +301,7 @@ impl NetState {
             pending_master_menu_action: PendingMasterMenuAction::default(),
             reported_authority_progress: None,
             hosted_world_start: None,
-            authority_world: None,
+            authority_world: AuthoritySlot::default(),
             master_browser: None,
             master_bridge: None,
             community_player_counts: None,

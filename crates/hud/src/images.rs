@@ -133,6 +133,7 @@ pub struct HudImages {
     zone_uploaded: bool,
     iwd_warmed: bool,
     vector_font: crate::vector_font::VectorFontAtlas,
+    pub(crate) drawn_icons: crate::weapon_icons::IconSheet,
 }
 
 /// Device and queue access for the native HUD texture publication.
@@ -315,6 +316,7 @@ impl HudImages {
 
     pub fn clear_zone_catalog(&mut self) {
         self.zone_rgba.clear();
+        self.drawn_icons = Default::default();
         self.zone_image_name.clear();
         self.material_images.clear();
         self.zone_states.clear();
@@ -332,6 +334,7 @@ impl HudImages {
     pub fn install_zone_catalog(
         &mut self,
         catalog: &MenuCatalog,
+        lent: Option<(&MenuCatalog, &[&str])>,
         profile: asset_core::RuntimeProfile,
     ) {
         let identity = catalog
@@ -348,19 +351,34 @@ impl HudImages {
             catalog,
             BloodOverlayAssets::for_profile(profile),
         ));
+        self.adopt_materials(catalog, |_| true);
+        if let Some((lender, names)) = lent {
+            self.adopt_materials(lender, |name| {
+                names.contains(&name) && !catalog.material_images().contains_key(name)
+            });
+        }
+    }
+
+    fn adopt_materials(&mut self, catalog: &MenuCatalog, wanted: impl Fn(&str) -> bool) {
         self.zone_srgb_reads.extend(
             catalog
                 .material_srgb_reads()
                 .iter()
+                .filter(|(name, _)| wanted(name))
                 .map(|(name, &srgb)| (cache_key(name), srgb)),
         );
         self.material_images.extend(
             catalog
                 .material_images()
                 .iter()
+                .filter(|(name, _)| wanted(name))
                 .map(|(material, image)| (cache_key(material), image.clone())),
         );
-        for (name, plan) in catalog.material_2d_plans() {
+        for (name, plan) in catalog
+            .material_2d_plans()
+            .iter()
+            .filter(|(name, _)| wanted(name))
+        {
             let binding =
                 plan.textures
                     .iter()
@@ -378,7 +396,11 @@ impl HudImages {
                     .insert(cache_key(name), binding.sampler_state);
             }
         }
-        for (name, state) in catalog.material_state_bits() {
+        for (name, state) in catalog
+            .material_state_bits()
+            .iter()
+            .filter(|(name, _)| wanted(name))
+        {
             let compiled = state.agreed().and_then(|words| {
                 let compiled =
                     match asset_material::compile_material_state(HUD_CHROME_NAMESPACE, words) {
@@ -400,7 +422,11 @@ impl HudImages {
                 diag::warn!(Ui, "hud material state gap: {name}: {state:?}");
             }
         }
-        for (key, atlas) in catalog.zone_images() {
+        for (key, atlas) in catalog
+            .zone_images()
+            .iter()
+            .filter(|(name, _)| wanted(name))
+        {
             self.zone_rgba
                 .insert(key.clone(), (atlas.width, atlas.height, atlas.rgba.clone()));
             self.zone_image_name
@@ -710,6 +736,12 @@ impl HudImages {
             Err(error) => diag::warn!(Ui, "hud: {key}: {error}"),
         }
         None
+    }
+
+    pub(crate) fn publish_drawn(&mut self, name: &str, width: u32, height: u32, rgba: Vec<u8>) {
+        let key = cache_key(name);
+        self.native_images.retain(|(_, name, _, _), _| *name != key);
+        self.zone_rgba.insert(key, (width, height, Arc::new(rgba)));
     }
 
     fn zone_lookup(&self, name: &str) -> Option<(u32, u32, Arc<Vec<u8>>)> {

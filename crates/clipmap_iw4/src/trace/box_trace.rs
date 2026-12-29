@@ -17,6 +17,57 @@ impl BrushRef<'_> {
 
 const SURFACE_CLIP_EPSILON: f32 = 0.125;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrushBounds {
+    mins: [f32; 3],
+    maxs: [f32; 3],
+}
+
+impl BrushBounds {
+    pub const UNBOUNDED: Self = Self {
+        mins: [f32::NEG_INFINITY; 3],
+        maxs: [f32::INFINITY; 3],
+    };
+
+    pub fn of_planes(planes: &[[f32; 4]]) -> Self {
+        let mut bounds = Self::UNBOUNDED;
+        for &[x, y, z, dist] in planes {
+            match [x, y, z] {
+                [1.0, 0.0, 0.0] => bounds.maxs[0] = bounds.maxs[0].min(dist),
+                [0.0, 1.0, 0.0] => bounds.maxs[1] = bounds.maxs[1].min(dist),
+                [0.0, 0.0, 1.0] => bounds.maxs[2] = bounds.maxs[2].min(dist),
+                [-1.0, 0.0, 0.0] => bounds.mins[0] = bounds.mins[0].max(-dist),
+                [0.0, -1.0, 0.0] => bounds.mins[1] = bounds.mins[1].max(-dist),
+                [0.0, 0.0, -1.0] => bounds.mins[2] = bounds.mins[2].max(-dist),
+                _ => {}
+            }
+        }
+        bounds
+    }
+
+    pub(crate) fn of_sweep(ext: &crate::TraceExtents) -> Self {
+        let cap = CapsuleSize::from_bounds(ext.mins, ext.maxs);
+        let reach: [f32; 3] = core::array::from_fn(|i| {
+            let axis = core::array::from_fn(|j| f32::from(u8::from(i == j)));
+            let support = match ext.shape {
+                TraceShape::Capsule => cap.plane_radius(axis),
+                TraceShape::Box { half_size, axes } => {
+                    BoxSupport { half_size, axes }.plane_radius(axis)
+                }
+            };
+            support + 2.0 * SURFACE_CLIP_EPSILON
+        });
+        Self {
+            mins: core::array::from_fn(|i| ext.start[i].min(ext.end[i]) + cap.offset[i] - reach[i]),
+            maxs: core::array::from_fn(|i| ext.start[i].max(ext.end[i]) + cap.offset[i] + reach[i]),
+        }
+    }
+
+    pub(crate) fn meets(&self, other: &Self) -> bool {
+        (0..3).all(|i| self.mins[i] <= other.maxs[i] && other.mins[i] <= self.maxs[i])
+    }
+}
+
 const WALKABLE_NORMAL_Z: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

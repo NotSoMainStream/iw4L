@@ -1,3 +1,21 @@
+pub const HELI_WRECKS: [&[&str]; 3] = [
+    &[
+        "vehicle_little_bird_dest_body1",
+        "vehicle_little_bird_dest_body2",
+        "vehicle_little_bird_dest_tail",
+        "vehicle_little_bird_dest_rotor",
+    ],
+    &[
+        "vehicle_apache_d_body",
+        "vehicle_apache_d_cockpit",
+        "vehicle_apache_d_tail",
+        "vehicle_apache_d_rotor",
+        "vehicle_apache_d_wing",
+        "vehicle_apache_d_gun",
+    ],
+    &["vehicle_blackhawk_crash"],
+];
+
 /// Prepared vehicle motion and wheel contact inputs, in world units.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VehicleMotion {
@@ -78,3 +96,24 @@ pub struct VehicleEngineSounds {
     pub ramp_up_ms: i32,
     pub ramp_down_ms: i32,
 }
+
+pub const ROPE_TREE: &str = "black_hawk_ropes";
+pub const ROPE_CLIPS: [&str; 17] = [
+    "bh_player_drop",
+    "bh_1_idle",
+    "bh_2_idle",
+    "bh_4_idle",
+    "bh_5_idle",
+    "bh_6_idle",
+    "bh_8_idle",
+    "bh_1_drop",
+    "bh_2_drop",
+    "bh_4_drop",
+    "bh_5_drop",
+    "bh_6_drop",
+    "bh_8_drop",
+    "bh_rope_idle_le",
+    "bh_rope_idle_ri",
+    "bh_rope_drop_le",
+    "bh_rope_drop_ri",
+];

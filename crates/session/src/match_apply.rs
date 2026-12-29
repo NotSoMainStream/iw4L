@@ -821,7 +821,7 @@ fn preflight_match_install(
     let profile = prepared.profile;
     let mut sources = Sources(std::mem::take(&mut prepared.scripts));
     let entities = sources.0.take_entities();
-    let mut campaign_anim_trees = Arc::new(BTreeMap::new());
+    let anim_trees;
     let campaign_scripts = if profile == asset_core::RuntimeProfile::Campaign {
         if role != frame::RuntimeRole::Listen && !headless_campaign {
             return Err(InstallRefusal::new(
@@ -851,7 +851,7 @@ fn preflight_match_install(
             program.function_count(),
             program.native_count()
         );
-        campaign_anim_trees = animation_trees::prepare(&program, &sources, &prepared.xanims)?;
+        anim_trees = animation_trees::prepare(&program, &sources, &prepared.xanims)?;
         let mut natives = sim::script::NativeRegistry::default();
         let family =
             sim::script::families::script_family(program.rules()).map_err(InstallRefusal::new)?;
@@ -870,6 +870,11 @@ fn preflight_match_install(
         );
         Some(program)
     } else {
+        anim_trees = Arc::new(
+            animation_trees::ropes(&prepared.xanims)
+                .into_iter()
+                .collect(),
+        );
         None
     };
     capabilities.validate(role).map_err(InstallRefusal::new)?;
@@ -1061,7 +1066,7 @@ fn preflight_match_install(
         }
     };
     let mut script_level = sim::script::LevelData {
-        anim_trees: campaign_anim_trees,
+        anim_trees,
         profile,
         campaign_player: None,
         path_nodes: sources.0.path_nodes(),
@@ -1185,6 +1190,10 @@ fn preflight_match_install(
         script_dvars.push(("xblive_privatematch".into(), "1".into()));
     }
     script_dvars.push(("mapname".into(), zone.to_owned()));
+    if profile == asset_core::RuntimeProfile::Campaign && zone.starts_with("so_") {
+        script_dvars.push(("specialops".into(), "1".into()));
+        script_dvars.push(("g_specialops".into(), "1".into()));
+    }
     script_dvars.push(("g_gametype".into(), gametype.to_owned()));
     script_dvars.push(("sv_maxclients".into(), "18".into()));
     for (name, value) in rules.map_or(&[][..], |rules| &rules.0) {
@@ -1690,6 +1699,7 @@ pub fn sim_clip_map(
             contents: brush.contents,
             plane_surface_flags: brush.plane_surface_flags.clone(),
             glass_encoded: brush.glass_encoded,
+            bounds: clipmap_iw4::trace::BrushBounds::of_planes(&brush.planes),
         })
         .collect();
     let bsp = sim::SimClipBsp {
@@ -1969,7 +1979,7 @@ fn install_match_collision(
         .entity_collision_capabilities()
         .iter()
         .filter_map(|capabilities| capabilities.dobj.as_ref())
-        .filter_map(|state| state.current_collision.as_ref())
+        .filter_map(|state| state.collision())
         .map(|geometry| geometry.bones.len())
         .sum::<usize>();
     diag::info!(

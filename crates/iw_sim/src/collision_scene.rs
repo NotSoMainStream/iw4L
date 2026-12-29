@@ -241,26 +241,34 @@ impl CollisionScene {
 }
 
 use crate::SimBrush;
+use crate::trace_geometry::{Bounds, TraceGeometry};
 use crate::world::{clip_move_to_bmodels, clip_move_to_model_brushes, clip_trace};
 
 pub(crate) fn model_movement_brushes(
     capabilities: &[EntityCollisionCapabilities],
     keep: impl Fn(&EntityCollisionCapabilities) -> bool,
 ) -> Vec<SimBrush> {
-    let mut brushes = Vec::new();
-    for row in capabilities.iter().filter(|row| row.solid && keep(row)) {
-        if row.body.is_some() {
-            continue;
-        }
-        let Some(dobj) = &row.dobj else { continue };
-        let Some(capability) = &dobj.capability else {
-            continue;
-        };
-        if capability.movement_brushes.is_empty() {
-            continue;
-        }
-        let plane_transform = dobj.world_from_model.inverse().transpose();
-        for brush in &capability.movement_brushes {
+    capabilities
+        .iter()
+        .filter(|row| keep(row))
+        .flat_map(|row| row_movement_brushes(row).map(|(_, brush)| brush))
+        .collect()
+}
+
+pub(crate) fn row_movement_brushes(
+    row: &EntityCollisionCapabilities,
+) -> impl Iterator<Item = (Option<Bounds>, SimBrush)> {
+    let dobj = row
+        .dobj
+        .as_ref()
+        .filter(|_| row.solid && row.body.is_none());
+    let model = dobj.and_then(|dobj| {
+        let brushes = &dobj.capability.as_ref()?.movement_brushes;
+        (!brushes.is_empty()).then_some((dobj.world_from_model, brushes))
+    });
+    model.into_iter().flat_map(|(world, brushes)| {
+        let plane_transform = world.inverse().transpose();
+        brushes.iter().map(move |brush| {
             let planes = brush
                 .planes
                 .iter()
@@ -276,15 +284,16 @@ pub(crate) fn model_movement_brushes(
                     ]
                 })
                 .collect();
-            brushes.push(SimBrush {
+            let placed = SimBrush {
                 planes,
                 contents: brush.contents,
                 plane_surface_flags: brush.plane_surface_flags.clone(),
                 glass_encoded: 0,
-            });
-        }
-    }
-    brushes
+                bounds: clipmap_iw4::trace::BrushBounds::UNBOUNDED,
+            };
+            (Bounds::of_model_brush(&brush.planes, world), placed)
+        })
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -492,7 +501,7 @@ impl NativePlacement {
 pub(crate) fn trace_native_scene(
     content: &SimContent,
     world_objects: &WorldObjectState,
-    capabilities: &[EntityCollisionCapabilities],
+    geometry: &TraceGeometry,
     input: movement_iw4::GroundTraceInput,
     ignore_glass: bool,
     exclude: &[crate::AuthorityModelOwner],
@@ -502,7 +511,7 @@ pub(crate) fn trace_native_scene(
         trace_scene_geometry(
             content,
             world_objects,
-            capabilities,
+            geometry,
             input,
             ignore_glass,
             exclude,
@@ -533,8 +542,7 @@ pub(crate) fn trace_native_scene(
         )),
         None => scene(input, shape),
     };
-    let bodies = crate::entity_body::collision_bodies(capabilities);
-    crate::EntityBodyCollision::new(content, &bodies)
+    crate::EntityBodyCollision::new(content, &geometry.bodies)
         .excluding(exclude)
         .trace_shaped(
             hit,
@@ -548,7 +556,7 @@ pub(crate) fn trace_native_scene(
 fn trace_scene_geometry(
     content: &SimContent,
     world_objects: &WorldObjectState,
-    capabilities: &[EntityCollisionCapabilities],
+    geometry: &TraceGeometry,
     input: movement_iw4::GroundTraceInput,
     ignore_glass: bool,
     exclude: &[crate::AuthorityModelOwner],
@@ -561,24 +569,19 @@ fn trace_scene_geometry(
     }
     let clip_brushes = content.clip_brushes();
     let clip_bsp = content.clip_bsp();
-    let linked = capabilities
-        .iter()
-        .filter(|c| !exclude.contains(&c.owner))
-        .flat_map(|c| c.solid_brushes().iter());
+    let sweep = Bounds::of_sweep(input, shape);
     let hit = crate::world::clip_move_to_bmodels_shape(
         world_hit,
         &content.clip_cmodels().models,
         &clip_bsp.leafbrushes,
         clip_brushes,
-        linked,
+        geometry.linked(sweep, exclude),
         input,
         shape,
     );
     crate::world::clip_move_to_model_brushes_shape(
         hit,
-        &model_movement_brushes(capabilities, |row| {
-            row.body.is_none() && !exclude.contains(&row.owner)
-        }),
+        geometry.models(sweep, exclude),
         input,
         shape,
     )

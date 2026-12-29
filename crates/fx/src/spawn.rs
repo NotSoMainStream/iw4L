@@ -420,6 +420,17 @@ fn spawn_elem(
         return;
     }
 
+    if host.camera_origin.is_some_and(|camera| {
+        fx_iw4::outside_spawn_range(
+            elem_def.spawn_range_base,
+            elem_def.spawn_range_amp,
+            camera,
+            spawn_origin_world(elem_def, effect_origin, effect_axis, life_idx),
+        )
+    }) {
+        return;
+    }
+
     let origin = elem_spawn_origin(elem_def, effect_origin, effect_axis, life_idx);
 
     let Some(elem_slot) = alloc_elem(host) else {

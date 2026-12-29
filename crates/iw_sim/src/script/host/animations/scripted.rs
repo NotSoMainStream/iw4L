@@ -13,6 +13,8 @@ pub(super) struct ScriptedMotion {
     finished: bool,
     relative: bool,
     previous_mode: Option<super::super::actors::anim_mode::Mode>,
+    shorter: f32,
+    aside: [f32; 2],
 }
 
 fn placement(args: &[Value]) -> Result<([f32; 3], [[f32; 3]; 3]), String> {
@@ -44,6 +46,122 @@ fn start(world: &mut World, receiver_value: &Value, args: &[Value]) -> Result<Va
             .scripted_parent = Some(pose);
     }
     Ok(Value::Undefined)
+}
+
+pub(crate) fn ride(
+    world: &mut World,
+    id: u64,
+    tree: &str,
+    name: &str,
+    parent: u64,
+    tag: &str,
+) -> Result<(), String> {
+    let clip = clip(world, tree, name)?;
+    let link = super::super::entities::Link {
+        parent,
+        origin: [0.0; 3],
+        angles: [0.0; 3],
+        tag: Some(tag.into()),
+        scripted_parent: None,
+        blend: None,
+    };
+    let (origin, axis) = super::super::presence::link_parent_pose(world, &link)
+        .ok_or_else(|| format!("the parent has no {tag}"))?;
+    let runtime = &mut world.round_script;
+    if runtime
+        .animators
+        .get(&id)
+        .is_none_or(|anim| anim.name != tree)
+    {
+        let data = runtime.anim_trees[tree].clone();
+        runtime.animators.insert(id, Animator::new(tree, data));
+        let (at, angles) = clip
+            .absolute_delta(0.0)
+            .map_or((origin, math_iw4::axis_to_angles(axis)), |delta| {
+                delta.world_pose(origin, axis)
+            });
+        runtime.set_object_field(id, "origin", Value::Vector(at));
+        runtime.set_object_field(id, "angles", Value::Vector(angles));
+    }
+    runtime
+        .entities
+        .get_mut(&id)
+        .ok_or("the rider is gone")?
+        .linked_to = Some(link);
+    start(
+        world,
+        &Value::Object(id),
+        &[
+            Value::string(tree),
+            Value::Vector(origin),
+            Value::Vector(math_iw4::axis_to_angles(axis)),
+            Value::Animation {
+                tree: tree.into(),
+                name: name.into(),
+            },
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn skip(
+    world: &mut World,
+    id: u64,
+    tree: &str,
+    name: &str,
+    seconds: f32,
+) -> Result<(), String> {
+    let length = clip(world, tree, name)?.duration();
+    let anim = world
+        .round_script
+        .animators
+        .get_mut(&id)
+        .ok_or("entity has no animation tree")?;
+    let node = anim.node(&Value::Animation {
+        tree: tree.into(),
+        name: name.into(),
+    })?;
+    let mut state = anim.runtime.states()[node.0 as usize];
+    state.time = (seconds / length).clamp(0.0, 0.99);
+    state.old_time = state.time;
+    anim.runtime
+        .set_state(node, state)
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn shorten_drop(world: &mut World, id: u64, shorter: f32) {
+    if let Some(motion) = world
+        .round_script
+        .animators
+        .get_mut(&id)
+        .and_then(|anim| anim.scripted.as_mut())
+    {
+        motion.shorter = shorter;
+    }
+}
+
+pub(crate) fn move_aside(world: &mut World, id: u64, aside: [f32; 2]) {
+    if let Some(motion) = world
+        .round_script
+        .animators
+        .get_mut(&id)
+        .and_then(|anim| anim.scripted.as_mut())
+    {
+        motion.aside = aside;
+    }
+}
+
+pub(crate) fn seconds_left(world: &World, id: u64, tree: &str, name: &str) -> Result<f32, String> {
+    let length = clip(world, tree, name)?.duration();
+    let anim = animator(world, id)?;
+    let node = anim.node(&Value::Animation {
+        tree: tree.into(),
+        name: name.into(),
+    })?;
+    if anim.scripted.is_none() {
+        return Ok(0.0);
+    }
+    Ok(length * (1.0 - anim.runtime.states()[node.0 as usize].time))
 }
 
 fn start_relative(
@@ -223,6 +341,8 @@ fn start_internal(
         finished: false,
         relative,
         previous_mode,
+        shorter: 0.0,
+        aside: [0.0; 2],
     });
     if relative && let Some(actor) = runtime.actors.get_mut(&id) {
         actor.script_anim_mode = super::super::actors::anim_mode::Mode::PointRelative;
@@ -329,12 +449,11 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
         }
         let parent = link
             .as_ref()
-            .map(|link| {
-                super::super::presence::link_parent_pose(world, link)
-                    .ok_or("animscripted parent attachment has no pose")
-            })
-            .transpose()?;
+            .and_then(|link| super::super::presence::link_parent_pose(world, link));
         let runtime = &mut world.round_script;
+        if parent.is_none() {
+            runtime.entities.get_mut(&id).unwrap().linked_to = None;
+        }
         let rate = match runtime.object_field(id, "anglelerprate") {
             Value::Float(v) => v,
             Value::Int(v) => v as f32,
@@ -355,11 +474,21 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
         if motion.correction.is_none() {
             reduce_errors(motion, rate);
         }
-        let (mut origin, mut angles) = anim
-            .runtime
-            .absolute_delta(motion.node)
-            .unwrap()
-            .world_pose(motion.origin, motion.axis);
+        let delta = anim.runtime.absolute_delta(motion.node).unwrap();
+        let (mut origin, mut angles) = delta.world_pose(motion.origin, motion.axis);
+        if motion.shorter != 0.0
+            && let Some(clip) = anim.runtime.leaf_clip(motion.node)
+            && let [Some(first), Some(last)] = [0.0, 1.0].map(|time| clip.absolute_delta(time))
+        {
+            let [top, bottom] = [first, last].map(|delta| delta.translation[2]);
+            let done = ((top - delta.translation[2]) / (top - bottom)).clamp(0.0, 1.0);
+            for (value, up) in origin.iter_mut().zip(motion.axis[2]) {
+                *value += up * motion.shorter * done;
+            }
+        }
+        for (value, aside) in origin.iter_mut().zip(motion.aside) {
+            *value += aside;
+        }
         if actor {
             motion.started = true;
         }
@@ -372,9 +501,7 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
             }
         }
         if let (Some(link), Some(parent)) = (link, parent) {
-            let anchor = link
-                .scripted_parent
-                .ok_or("linked animation has no captured parent frame")?;
+            let anchor = link.scripted_parent.unwrap_or(parent);
             let pose = move_with_parent(origin, math_iw4::angles_to_axis(angles), anchor, parent);
             origin = pose.0;
             angles = math_iw4::axis_to_angles(pose.1);
@@ -390,6 +517,7 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
                 .unwrap();
             link.origin = local_origin;
             link.angles = math_iw4::axis_to_angles(local_axis);
+            link.scripted_parent = Some(anchor);
         }
         runtime.set_object_field(id, "origin", Value::Vector(origin));
         runtime.set_object_field(id, "angles", Value::Vector(angles));

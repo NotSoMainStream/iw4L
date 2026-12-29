@@ -29,6 +29,8 @@ pub struct ZoneLinkState {
     vertex_decls: HashMap<AssetPointerIdentity, Link>,
     technique_bodies: HashMap<AssetPointerIdentity, OwnedTechnique>,
     last_technique_set: Option<TechniqueSetFacts>,
+    #[serde(skip)]
+    missing_materials: HashMap<AssetPointerIdentity, String>,
 }
 
 impl ZoneLinkState {
@@ -67,6 +69,26 @@ impl ZoneLinkState {
             }
         }
         None
+    }
+
+    pub fn missing_material(&self, slot: impl Into<AssetPointerIdentity>) -> Option<&str> {
+        let mut slot = slot.into();
+        for _ in 0..32 {
+            match self.materials.get(&slot).copied() {
+                Some(Link::Alias(target)) => slot = target,
+                Some(Link::Direct(_)) => return None,
+                None => return self.missing_materials.get(&slot).map(String::as_str),
+            }
+        }
+        None
+    }
+
+    pub fn note_missing_material(&mut self, slot: impl Into<MaterialLinkAddress>, name: &str) {
+        let slot = slot.into();
+        if slot.aliasable {
+            self.missing_materials
+                .insert(slot.identity, name.to_owned());
+        }
     }
 
     fn bind(&mut self, kind: LinkKind, slot: MaterialLinkAddress, link: Link) {

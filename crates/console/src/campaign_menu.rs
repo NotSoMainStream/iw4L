@@ -71,13 +71,16 @@ pub(crate) fn save_level(
     dvars: &UiMenuDvars,
     level_mode: &str,
 ) {
+    let level = level.strip_prefix("iw4:").unwrap_or(level);
+    if level.starts_with("so_") {
+        return;
+    }
     let Some(path) = save_path(identity) else {
         return;
     };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let level = level.strip_prefix("iw4:").unwrap_or(level);
     let text = format!(
         "{level}\n{}\n{level_mode}\n",
         dvars.get("g_gameskill_player_1").unwrap_or("1")

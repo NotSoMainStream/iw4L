@@ -77,7 +77,7 @@ const DEFAULTS: [Feel; 3] = [
         thrust: 0.8,
     },
     Feel {
-        mode: Mode::On,
+        mode: Mode::Stock,
         follow: 2.0,
         settle: 0.7,
         lean: 24.0,
@@ -131,7 +131,9 @@ pub fn order(args: &[String]) -> Result<String, String> {
     let feel = &mut hangar.feels[craft];
     match args.as_slice() {
         [] => {}
-        ["stock"] if craft == Craft::Apache as usize => feel.mode = Mode::Stock,
+        ["stock"] if craft == Craft::Apache as usize || craft == Craft::BlackHawk as usize => {
+            feel.mode = Mode::Stock
+        }
         ["on"] => feel.mode = Mode::On,
         ["off"] => feel.mode = Mode::Off,
         ["reset"] => *feel = DEFAULTS[craft],
@@ -141,7 +143,10 @@ pub fn order(args: &[String]) -> Result<String, String> {
                 .find(|(known, ..)| known.eq_ignore_ascii_case(name))
                 .ok_or(USAGE)?;
             if matches!(feel.mode, Mode::Stock) && !matches!(name, "tilt" | "trail" | "shake") {
-                return Err("Use helifeel apache on to tune the custom flight model".into());
+                return Err(format!(
+                    "Use helifeel {} on to tune the custom flight model",
+                    NAMES[craft]
+                ));
             }
             *field(feel) = value
                 .parse()
@@ -155,8 +160,8 @@ pub fn order(args: &[String]) -> Result<String, String> {
     let state = match shown.mode {
         Mode::Stock => {
             return Ok(format!(
-                "apache stock   shake {}   trail {}   tilt {}",
-                shown.shake, shown.trail, shown.tilt
+                "{} stock   shake {}   trail {}   tilt {}",
+                NAMES[craft], shown.shake, shown.trail, shown.tilt
             ));
         }
         Mode::On => "on",

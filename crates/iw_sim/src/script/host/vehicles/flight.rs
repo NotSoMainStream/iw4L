@@ -7,13 +7,13 @@ use crate::script::host::{audio, guidance, hud, natives, presence, turrets, weap
 use glam::Vec3;
 use playerstate_iw4::buttons;
 
-mod apache;
 pub(crate) mod damage;
 pub mod feel;
 pub(crate) mod gunner;
 pub(crate) mod missiles;
 mod panel;
 mod ropes;
+mod stock;
 pub(crate) mod wreck;
 
 const CRUISE_SPEED: f32 = 110.0 * MPH;
@@ -32,6 +32,8 @@ const AIM_TILT_CATCH_UP: f32 = 2.0;
 const MAX_AIM_TILT: f32 = 30.0;
 const AIM_TILT_CLEARANCE: f32 = 200.0;
 const CEILING: f32 = 6000.0;
+const HOVER_CLEARANCE: f32 = 4.0;
+
 const HULL_HALF_WIDTH: f32 = 72.0;
 const SPAWN_HEIGHT: f32 = 300.0;
 const SEATED_SPAWN_HEIGHT: f32 = 8.0;
@@ -200,6 +202,7 @@ struct Stick {
     right: f32,
     climb: f32,
     boost: bool,
+    slow: bool,
     course: f32,
     yaw: Option<f32>,
     yaw_input: f32,
@@ -584,13 +587,17 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
         Some(Heli {
             owner: Some(client),
             velocity,
-            def_accel: if kind == Some(GUNSHIP) {
-                world
+            def_accel: match kind {
+                Some(GUNSHIP) => world
                     .vehicle_accel(GUNSHIP_DEFINITION)
                     .filter(|a| a.is_finite() && *a > 0.0)
-                    .unwrap_or(20.0 * MPH)
-            } else {
-                0.0
+                    .unwrap_or(20.0 * MPH),
+                Some("blackhawk") => definition
+                    .as_deref()
+                    .and_then(|name| world.vehicle_accel(name))
+                    .filter(|a| a.is_finite() && *a > 0.0)
+                    .unwrap_or(15.0 * MPH),
+                _ => 0.0,
             },
             engine: definition
                 .as_deref()
@@ -1245,6 +1252,7 @@ fn stick(world: &World, vehicle: u64) -> Option<Stick> {
         climb: f32::from(u8::from(held(buttons::JUMP)))
             - f32::from(u8::from(held(buttons::CROUCH | buttons::PRONE))),
         boost: held(buttons::SPRINT),
+        slow: gunning && held(buttons::ADS),
         course: yaw,
         yaw_input: f32::from(u8::from(held(buttons::CHANGE_ZOOM))) - f32::from(u8::from(held(USE))),
         yaw: (!gunning).then_some(yaw),
@@ -1348,10 +1356,43 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     let feel = feel::of(&frame);
     let seconds = players::now_ms(world) as f32 / 1000.0;
 
-    let stock = stick.is_some() && feel.is_some_and(|feel| matches!(feel.mode, feel::Mode::Stock));
+    let stock = stick.is_some()
+        && feel.is_some_and(|feel| matches!(feel.mode, feel::Mode::Stock))
+        && matches!(
+            frame.craft,
+            Some(feel::Craft::Apache | feel::Craft::BlackHawk)
+        );
     let before = (angles, angular);
     let (steered, push) = if let Some(input) = stick.filter(|_| stock) {
-        apache::fly(world, id, input, origin, &mut angles, &mut angular)
+        match frame.craft {
+            Some(feel::Craft::Apache) => stock::fly(
+                world,
+                id,
+                input,
+                &mut angles,
+                &mut angular,
+                &stock::APACHE,
+                stock::Steering::Aim,
+            ),
+            Some(feel::Craft::BlackHawk) if frame.view == View::Door => stock::fly(
+                world,
+                id,
+                input,
+                &mut angles,
+                &mut angular,
+                &stock::BLACK_HAWK_DOOR,
+                stock::Steering::Door,
+            ),
+            _ => stock::fly(
+                world,
+                id,
+                input,
+                &mut angles,
+                &mut angular,
+                &stock::BLACK_HAWK,
+                stock::Steering::Aim,
+            ),
+        }
     } else {
         if frame.view == View::Door {
             let old = angles[1];
@@ -1378,6 +1419,9 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     };
     velocity = steered;
     let custom = feel.filter(|_| !stock);
+    if !stock && matches!(frame.craft, Some(feel::Craft::BlackHawk)) {
+        world.round_script.vehicles.get_mut(&id).unwrap().hover = None;
+    }
     if start.z >= frame.ceiling {
         velocity.z = velocity.z.min(0.0);
     }
@@ -1434,7 +1478,7 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     } else if stock {
         if aimed > 0.0 {
             (angles[0], angular[0]) = (before.0[0], before.1[0]);
-            apache::aim(
+            stock::aim(
                 &world.round_script.vehicles[&id],
                 steered,
                 aimed,

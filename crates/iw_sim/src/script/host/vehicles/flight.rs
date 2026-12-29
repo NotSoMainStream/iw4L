@@ -1622,9 +1622,15 @@ pub(super) fn operate_weapons(world: &mut World, id: u64) -> Result<(), String> 
         damage::finish(world, id);
         return Ok(());
     }
-    let Some(frame) = airframe(world, id).filter(Airframe::armed) else {
+    let Some(frame) = airframe(world, id) else {
         return Ok(());
     };
+    if !frame.armed() {
+        if let Some(client) = pilot_of(world, id) {
+            panel::update(world, client, &frame, false);
+        }
+        return Ok(());
+    }
     let nose = pose(world, id).1;
     let client = pilot_of(world, id);
     let pilot = client.map(crate::ClientId);

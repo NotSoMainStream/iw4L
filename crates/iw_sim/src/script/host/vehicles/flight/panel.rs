@@ -7,12 +7,12 @@ const LABEL_BELOW: f32 = 3.0;
 const LABEL_SCALE: f32 = 0.9;
 const INK: [f32; 3] = [1.0; 3];
 const LABEL_INK: [f32; 3] = [1.0, 1.0, 0.62];
-const HMD_INK: [f32; 3] = [0.76, 0.91, 0.77];
+const HMD_INK: [f32; 3] = [0.72, 0.91, 0.65];
 const GROUND_RANGE: f32 = 24000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Panel {
-    drawing: u64,
+    drawing: Option<u64>,
     labels: [Option<u64>; 2],
     shown: Option<WeaponPanel>,
     hmd: Option<Hmd>,
@@ -20,10 +20,9 @@ pub(super) struct Panel {
 
 impl Panel {
     pub(super) fn elements(self) -> impl Iterator<Item = u64> {
-        [Some(self.drawing)]
+        self.drawing
             .into_iter()
-            .chain(self.labels)
-            .flatten()
+            .chain(self.labels.into_iter().flatten())
             .chain(self.hmd.into_iter().flat_map(|hmd| hmd.elements))
     }
 }
@@ -175,30 +174,33 @@ fn weapons(frame: &Airframe, trigger: bool) -> WeaponPanel {
 }
 
 pub(super) fn open(world: &mut World, client: u32, frame: &Airframe) -> Option<Panel> {
-    if !frame.armed() {
-        return None;
-    }
-    let drawing = hud::centered_shader(world, client, weapon_panel::MATERIAL, 1).ok()?;
+    let drawing = if frame.armed() {
+        Some(hud::centered_shader(world, client, weapon_panel::MATERIAL, 1).ok()?)
+    } else {
+        None
+    };
     let mut place = |id: u64, fields: &[(&str, Value)]| {
         for (name, value) in fields {
             let _ = hud::store_field(world, id, name, value);
         }
     };
-    place(
-        drawing,
-        &[
-            ("horzalign", Value::string("right_adjustable")),
-            ("vertalign", Value::string("bottom_adjustable")),
-            ("alignx", Value::string("right")),
-            ("aligny", Value::string("bottom")),
-            ("x", Value::Float(FROM_EDGE[0])),
-            ("y", Value::Float(FROM_EDGE[1])),
-            ("color", Value::Vector(INK)),
-            ("hidewheninmenu", Value::Int(1)),
-        ],
-    );
+    if let Some(drawing) = drawing {
+        place(
+            drawing,
+            &[
+                ("horzalign", Value::string("right_adjustable")),
+                ("vertalign", Value::string("bottom_adjustable")),
+                ("alignx", Value::string("right")),
+                ("aligny", Value::string("bottom")),
+                ("x", Value::Float(FROM_EDGE[0])),
+                ("y", Value::Float(FROM_EDGE[1])),
+                ("color", Value::Vector(INK)),
+                ("hidewheninmenu", Value::Int(1)),
+            ],
+        );
+    }
     let triggers = [
-        Some("[{+attack}]"),
+        frame.armed().then_some("[{+attack}]"),
         frame.racks.loaded().then_some("[{+speed_throw}]"),
     ];
     let labels = triggers.map(|text| {
@@ -241,8 +243,13 @@ pub(super) fn update(world: &mut World, client: u32, frame: &Airframe, trigger: 
         return;
     }
     let Panel {
-        drawing, labels, ..
-    } = *panel;
+        drawing: Some(drawing),
+        labels,
+        ..
+    } = *panel
+    else {
+        return;
+    };
     let size = [weapons.width(), weapon_panel::HEIGHT];
     hud::draw_value(world, drawing, weapons.encode(), size);
     if before.is_some_and(|before| {

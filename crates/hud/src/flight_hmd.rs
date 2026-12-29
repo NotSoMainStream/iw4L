@@ -16,7 +16,7 @@ struct Pen<'a> {
 }
 
 impl Pen<'_> {
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let u = self.unit;
         self.cmds.push(Draw2dCmd::stretch_pic(
             [
@@ -25,7 +25,7 @@ impl Pen<'_> {
                 (w * u).max(1.0),
                 (h * u).max(1.0),
             ],
-            color,
+            self.ink,
             "white".to_owned(),
             HUD_CHROME_NAMESPACE,
             self.provenance.clone(),
@@ -34,31 +34,35 @@ impl Pen<'_> {
     }
 
     fn line(&mut self, a: [f32; 2], b: [f32; 2], thickness: f32) {
-        let dx = b[0] - a[0];
-        let dy = b[1] - a[1];
-        let steps = if dx.abs() < 0.01 || dy.abs() < 0.01 {
-            1
-        } else {
-            (dx.abs().max(dy.abs()) / 1.5).ceil() as usize
+        if (b[0] - a[0]).hypot(b[1] - a[1]) < 0.001 {
+            return;
+        }
+        let point = |[x, y]: [f32; 2]| {
+            [
+                self.center[0] + x * self.unit,
+                self.center[1] + y * self.unit,
+            ]
         };
+        let a = point(a);
+        let b = point(b);
         for (extra, color) in [
-            (0.95, [0.06, 0.09, 0.07, self.ink[3] * 0.82]),
+            (1.15, [0.045, 0.075, 0.035, self.ink[3] * 0.7]),
             (0.0, self.ink),
         ] {
-            let width = thickness + extra;
-            for i in 0..steps {
-                let t = i as f32 / steps as f32;
-                let next = (i + 1) as f32 / steps as f32;
-                let x = (a[0] + dx * t).min(a[0] + dx * next);
-                let y = (a[1] + dy * t).min(a[1] + dy * next);
-                self.rect(
-                    x - width * 0.5,
-                    y - width * 0.5,
-                    dx.abs() / steps as f32 + width,
-                    dy.abs() / steps as f32 + width,
+            self.cmds.push(Draw2dCmd {
+                op: Draw2dOp::Line {
+                    end: b,
+                    thickness: (thickness * self.unit).max(1.0) + extra,
+                },
+                ..Draw2dCmd::stretch_pic(
+                    [a[0], a[1], (b[0] - a[0]).abs(), (b[1] - a[1]).abs()],
                     color,
-                );
-            }
+                    "white".to_owned(),
+                    HUD_CHROME_NAMESPACE,
+                    self.provenance.clone(),
+                    1,
+                )
+            });
         }
     }
 
@@ -92,135 +96,142 @@ impl Pen<'_> {
         });
     }
 
-    fn diamond(&mut self, x: f32, y: f32, radius: f32) {
-        let points = [
-            [x, y - radius],
-            [x + radius, y],
-            [x, y + radius],
-            [x - radius, y],
-            [x, y - radius],
-        ];
-        for edge in points.windows(2) {
-            self.line(edge[0], edge[1], 0.8);
+    fn right_text(&mut self, text: &str, edge: f32, y: f32, size: f32) {
+        let width = self.font.map_or(0.0, |font| {
+            crate::chrome::text_width(font, text) as f32 * size / font.pixel_height.max(1) as f32
+        });
+        self.text(text, edge - width * 0.5, y, size);
+    }
+
+    fn circle(&mut self, center: [f32; 2], radius: f32) {
+        let point = |step: usize| {
+            let angle = step as f32 * std::f32::consts::TAU / 20.0;
+            let (sin, cos) = angle.sin_cos();
+            [center[0] + cos * radius, center[1] + sin * radius]
+        };
+        for step in 0..20 {
+            self.line(point(step), point(step + 1), 0.6);
         }
     }
 
-    fn brackets(&mut self, x: f32, y: f32, half_w: f32, half_h: f32) {
-        for side in [-1.0, 1.0] {
-            let edge = x + side * half_w;
-            self.line([edge, y - half_h], [edge, y + half_h], 0.9);
-            for end in [-1.0, 1.0] {
-                self.line(
-                    [edge, y + end * half_h],
-                    [edge - side * 4.0, y + end * half_h],
-                    0.9,
-                );
+    fn heading(&mut self, heading: u16) {
+        let heading = i32::from(heading);
+        for tick in (heading - 36..=heading + 36).filter(|tick| tick % 5 == 0) {
+            let x = (tick - heading) as f32 * 2.3;
+            let major = tick % 15 == 0;
+            self.line([x, -110.0], [x, if major { -103.0 } else { -106.5 }], 0.6);
+            if major && x.abs() > 17.0 {
+                self.text(&format!("{:03}", tick.rem_euclid(360)), x, -115.0, 11.0);
             }
+        }
+        self.text(&format!("{heading:03}"), 0.0, -115.0, 13.0);
+        let corners = [
+            [-11.0, -126.0],
+            [11.0, -126.0],
+            [11.0, -112.5],
+            [-11.0, -112.5],
+        ];
+        for edge in 0..4 {
+            self.line(corners[edge], corners[(edge + 1) % 4], 0.6);
+        }
+        self.line([0.0, -109.0], [0.0, -100.0], 0.7);
+    }
+
+    fn horizon_line(&mut self, a: [f32; 2], b: [f32; 2]) {
+        let mut from = 0.0_f32;
+        let mut to = 1.0_f32;
+        let delta = [b[0] - a[0], b[1] - a[1]];
+        for (axis, low, high) in [(0, -59.0, 59.0), (1, -64.0, 43.0)] {
+            if delta[axis].abs() < 0.001 {
+                if a[axis] < low || a[axis] > high {
+                    return;
+                }
+            } else {
+                let enter = (low - a[axis]) / delta[axis];
+                let leave = (high - a[axis]) / delta[axis];
+                from = from.max(enter.min(leave));
+                to = to.min(enter.max(leave));
+            }
+        }
+        if from < to {
+            let point = |t: f32| [a[0] + delta[0] * t, a[1] + delta[1] * t];
+            self.line(point(from), point(to), 0.6);
         }
     }
 
     fn attitude(&mut self, attitude: Attitude) {
-        let angle = i32::from(attitude.heading);
-        self.text("HDG", 0.0, -114.0, 8.0);
-        self.text(&format!("{angle:03}"), 0.0, -102.0, 12.0);
-        self.brackets(0.0, -106.0, 15.0, 7.0);
-        self.line([0.0, -97.0], [0.0, -93.0], 1.0);
-        for tick in (angle - 40..=angle + 40).filter(|tick| tick % 5 == 0) {
-            let x = (tick - angle) as f32 * 2.1;
-            if x.abs() < 25.0 {
-                continue;
-            }
-            let major = tick % 10 == 0;
-            self.line([x, -94.0], [x, if major { -88.0 } else { -91.0 }], 0.8);
-            if major {
-                self.text(&format!("{:03}", tick.rem_euclid(360)), x, -97.0, 8.0);
-            }
-        }
-
-        let roll = f32::from(attitude.roll);
-        for mark in [-30.0_f32, -15.0, 0.0, 15.0, 30.0] {
-            let (sin, cos) = mark.to_radians().sin_cos();
-            self.line(
-                [sin * 35.0, -56.0 - cos * 24.0],
-                [sin * 40.0, -56.0 - cos * 29.0],
-                0.9,
-            );
-        }
-        let (sin, cos) = roll.clamp(-35.0, 35.0).to_radians().sin_cos();
-        self.diamond(sin * 33.0, -56.0 - cos * 20.0, 2.5);
-        let (sin, cos) = (-roll).to_radians().sin_cos();
+        self.heading(attitude.heading);
+        let (sin, cos) = (-f32::from(attitude.roll)).to_radians().sin_cos();
+        let horizon = f32::from(attitude.pitch) * 2.25;
         let rotate = |x: f32, y: f32| [x * cos - y * sin, x * sin + y * cos];
-        let pitch = f32::from(attitude.pitch);
-        for mark in (-80_i32..=80).step_by(10) {
-            let y = (pitch - mark as f32) * 2.5;
-            if y.abs() > 48.0 {
-                continue;
-            }
-            let outer = if mark == 0 { 41.0 } else { 28.0 };
-            for side in [-1.0_f32, 1.0] {
-                let a = rotate(side * 16.0, y);
-                let b = rotate(side * outer, y);
-                if mark < 0 {
-                    let middle = rotate(side * (outer + 16.0) * 0.5, y);
-                    let gap = rotate(side * ((outer + 16.0) * 0.5 + 3.0), y);
-                    self.line(a, middle, 0.7);
-                    self.line(gap, b, 0.7);
-                } else {
-                    self.line(a, b, if mark == 0 { 1.05 } else { 0.7 });
-                }
-                if mark != 0 {
-                    let [x, yy] = rotate(side * (outer + 9.0), y + 2.0);
-                    self.text(&format!("{mark}"), x, yy, 7.5);
-                }
-            }
-        }
-        self.diamond(0.0, 0.0, 6.0);
-        self.rect(-0.75, -0.75, 1.5, 1.5, self.ink);
         for side in [-1.0, 1.0] {
-            self.line([side * 8.0, 0.0], [side * 12.0, 0.0], 0.85);
+            for (inside, outside) in [(17.0, 27.0), (31.0, 41.0), (45.0, 55.0)] {
+                self.horizon_line(
+                    rotate(side * inside, horizon),
+                    rotate(side * outside, horizon),
+                );
+            }
+            self.horizon_line(
+                rotate(side * 55.0, horizon),
+                rotate(side * 57.0, horizon + 2.0),
+            );
+            self.line([side * 7.0, 0.0], [side * 17.0, 0.0], 0.65);
+            self.line([side * 17.0, -1.7], [side * 17.0, 1.7], 0.65);
+            self.line([0.0, side * 7.0], [0.0, side * 14.0], 0.65);
         }
     }
 
     fn readings(&mut self, readings: Readings) {
-        for (x, title, value, unit) in [
-            (-102.0, "GS", readings.speed.to_string(), "MPH"),
-            (
-                102.0,
-                "AGL",
-                readings
-                    .clearance
-                    .map_or_else(|| "---".to_owned(), |v| v.to_string()),
-                "FT",
-            ),
-        ] {
-            self.text(title, x, -27.0, 9.0);
-            self.brackets(x, -15.0, 22.0, 9.0);
-            self.text(&value, x, -11.0, 15.0);
-            self.text(unit, x, 3.0, 8.0);
+        self.text(&format!("{:03}", readings.speed), -78.0, -2.0, 16.0);
+        self.text("GS MPH", -78.0, 9.0, 8.0);
+        self.text(
+            &readings
+                .clearance
+                .map_or_else(|| "---".to_owned(), |v| v.to_string()),
+            78.0,
+            -2.0,
+            16.0,
+        );
+        self.text("AGL FT", 78.0, 9.0, 8.0);
+        if let Some(clearance) = readings.clearance {
+            let clearance = i32::from(clearance);
+            self.line([105.0, -44.0], [105.0, 36.0], 0.65);
+            for mark in (clearance - 36..=clearance + 44).filter(|v| *v >= 0 && v % 10 == 0) {
+                let y = (clearance - mark) as f32;
+                let width = if mark % 50 == 0 { 4.0 } else { 2.5 };
+                self.line([105.0 - width, y], [105.0 + width, y], 0.6);
+            }
+            for (a, b) in [
+                ([104.0, 0.0], [112.0, -3.0]),
+                ([112.0, -3.0], [112.0, 3.0]),
+                ([112.0, 3.0], [104.0, 0.0]),
+            ] {
+                self.line(a, b, 0.7);
+            }
         }
         if readings.low {
             let before = self.ink;
             self.ink = [1.0, 0.77, 0.31, before[3]];
-            self.text("LOW CLEARANCE", 0.0, 91.0, 11.0);
+            self.text("LOW CLEARANCE", 0.0, -78.0, 9.0);
             self.ink = before;
         }
     }
 
     fn motion(&mut self, motion: Motion) {
-        self.text(&format!("{:+} FPM", motion.climb), 102.0, 18.0, 9.0);
-        let speed = f32::from(motion.right).hypot(f32::from(motion.forward));
-        if speed > 15.0 {
-            return;
+        let x = (f32::from(motion.right) * 0.75).clamp(-30.0, 30.0);
+        let y = 32.0 - (f32::from(motion.forward) * 0.4).clamp(-12.0, 12.0);
+        self.circle([x, y], 3.5);
+        for side in [-1.0, 1.0] {
+            self.line([x + side * 4.0, y], [x + side * 11.0, y], 0.6);
         }
-        let x = -102.0;
-        let y = 61.0;
-        self.brackets(x, y, 31.0, 12.0);
-        self.text("DRIFT", x, y - 15.0, 8.0);
-        self.rect(x - 1.0, y - 1.0, 2.0, 2.0, self.ink);
-        let vx = f32::from(motion.right) * 1.6;
-        let vy = -f32::from(motion.forward) * 0.65;
-        self.line([x, y], [x + vx, y + vy], 0.8);
-        self.diamond(x + vx, y + vy, 2.8);
+        self.right_text(&format!("{:+} FPM", motion.climb), 98.0, 24.0, 8.0);
+        self.line([-24.0, 61.0], [24.0, 61.0], 0.6);
+        for tick in [-24.0, 0.0, 24.0] {
+            self.line([tick, 58.0], [tick, 64.0], 0.6);
+        }
+        let ball = (f32::from(motion.right) * 1.05).clamp(-21.0, 21.0);
+        self.rect(ball - 1.25, 59.25, 2.5, 3.5);
+        self.rect(ball - 1.75, 59.75, 3.5, 2.5);
     }
 }
 
@@ -236,7 +247,7 @@ pub(crate) fn draw(
     let mut pen = Pen {
         cmds,
         center: [placed.x + placed.w * 0.5, placed.y + placed.h * 0.5],
-        unit: placed.h / SIZE[1] as f32 * 1.22,
+        unit: placed.h / SIZE[1] as f32,
         ink: color,
         font,
         provenance,

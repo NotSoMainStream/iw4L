@@ -49,13 +49,19 @@ Corpse identity includes an authority spawn sequence, and corpse equipment/team 
 Cosmetic physics keeps its canonical hull and mask during recovery; incomplete collision refuses activation.
 FX pieces freeze analytic spin only after supported low motion; angular torque is not simulated.
 
-The helicopter cockpit helmet display is a head-fixed overlay. Its center sight replaces
-the cockpit reticle, while chase, remote gunner and side gun views keep their own sights.
-The three flight HUD values carry compass heading, view pitch, aircraft bank, horizontal
-ground speed, terrain clearance, climb rate and view-relative horizontal drift. Clearance
-is in feet above the surface traced beneath the aircraft hull, not sea-level altitude;
-an unavailable surface is displayed as `---`. Drift appears below 15 mph and the caution
-appears below 12 feet during descent or forward motion. The weapons panel stays separate.
+Every flyable Little Bird, Apache and Black Hawk cockpit uses the compact helmet display.
+A helicopter without working weapons still receives the flight display.
+A split cross marks the aim point. The upper heading tape scrolls in five-degree steps,
+with fifteen-degree labels and the current heading boxed. The broken horizon moves with
+view pitch and aircraft bank inside a clipped central field. Pitch uses an approximate
+angular scale. Thin strokes are drawn as quads at their actual angle.
+Ground speed is in MPH. Terrain clearance is in feet above the surface traced beneath
+the aircraft hull. A vertical tape moves in ten-foot steps beside the clearance reading.
+An unavailable surface displays `---` and hides the tape. Climb remains in FPM. The
+winged circle and lower bar show horizontal ground drift relative to the view. They do
+not measure aerodynamic slip or project an impact point. The amber low-clearance cue
+appears below twelve feet during descent or forward motion. Chase, remote gunner and
+side gun views keep their own sights. The weapons panel keeps its existing placement.
 
 The weapons panel draws its guns and Hellfires from the loaded models: `weapon_icons.rs`
 projects the parts of the model from the side, shades them and adds an outline and a

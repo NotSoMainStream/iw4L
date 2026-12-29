@@ -6,6 +6,10 @@ use asset_game::FontDef;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw2dOp {
     StretchPic,
+    Line {
+        end: [f32; 2],
+        thickness: f32,
+    },
     RotateSt {
         center_s: f32,
         center_t: f32,
@@ -159,6 +163,7 @@ impl Draw2dList {
 fn op_name(op: &Draw2dOp) -> &'static str {
     match op {
         Draw2dOp::StretchPic => "StretchPic",
+        Draw2dOp::Line { .. } => "Line",
         Draw2dOp::RotateSt { .. } => "RotateST",
         Draw2dOp::ClipRect => "ClipRect",
         Draw2dOp::TextRun { .. } => "TextRun",
@@ -167,6 +172,12 @@ fn op_name(op: &Draw2dOp) -> &'static str {
 
 fn op_extra(op: &Draw2dOp) -> String {
     match op {
+        Draw2dOp::Line { end, thickness } => {
+            format!(
+                " end=({:.4},{:.4}) thickness={thickness:.4}",
+                end[0], end[1]
+            )
+        }
         Draw2dOp::RotateSt {
             center_s,
             center_t,
@@ -315,7 +326,7 @@ pub fn rotate_st_corners(
 
 enum CmdSlot {
     Buf,
-    Rotate(Draw2dQuad),
+    Direct(Draw2dQuad),
 }
 
 struct CmdHost {
@@ -457,8 +468,8 @@ fn tessellate_fonts_in(
                     hud_iw4::AddStretchPicCmd::Refused => {}
                 }
             }
-            Draw2dOp::RotateSt { .. } => {
-                slots.push(CmdSlot::Rotate(quad_from_cmd(cmd, clip)));
+            Draw2dOp::RotateSt { .. } | Draw2dOp::Line { .. } => {
+                slots.push(CmdSlot::Direct(quad_from_cmd(cmd, clip)));
             }
         }
     }
@@ -468,7 +479,7 @@ fn tessellate_fonts_in(
     let mut out = Vec::new();
     for slot in slots {
         match slot {
-            CmdSlot::Rotate(quad) => out.push(quad),
+            CmdSlot::Direct(quad) => out.push(quad),
             CmdSlot::Buf => {
                 let Some(view) = walk.next() else {
                     break;
@@ -893,12 +904,24 @@ impl CmdHost {
 }
 
 fn quad_from_cmd(cmd: &Draw2dCmd, clip: Option<[f32; 4]>) -> Draw2dQuad {
-    let xy = [
+    let mut xy = [
         [cmd.x, cmd.y],
         [cmd.x + cmd.w, cmd.y],
         [cmd.x + cmd.w, cmd.y + cmd.h],
         [cmd.x, cmd.y + cmd.h],
     ];
+    if let Draw2dOp::Line { end, thickness } = &cmd.op {
+        let dx = end[0] - cmd.x;
+        let dy = end[1] - cmd.y;
+        let half = thickness * 0.5 / dx.hypot(dy).max(f32::EPSILON);
+        let offset = [-dy * half, dx * half];
+        xy = [
+            [cmd.x - offset[0], cmd.y - offset[1]],
+            [end[0] - offset[0], end[1] - offset[1]],
+            [end[0] + offset[0], end[1] + offset[1]],
+            [cmd.x + offset[0], cmd.y + offset[1]],
+        ];
+    }
     let st = match &cmd.op {
         Draw2dOp::RotateSt {
             center_s,
@@ -915,7 +938,10 @@ fn quad_from_cmd(cmd: &Draw2dCmd, clip: Option<[f32; 4]>) -> Draw2dQuad {
             *scale_final_t,
             *deg,
         ),
-        Draw2dOp::StretchPic | Draw2dOp::ClipRect | Draw2dOp::TextRun { .. } => [
+        Draw2dOp::StretchPic
+        | Draw2dOp::Line { .. }
+        | Draw2dOp::ClipRect
+        | Draw2dOp::TextRun { .. } => [
             [cmd.s0, cmd.t0],
             [cmd.s1, cmd.t0],
             [cmd.s1, cmd.t1],

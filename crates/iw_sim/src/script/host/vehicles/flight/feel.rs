@@ -51,7 +51,7 @@ const NAMES: [&str; 3] = ["littlebird", "apache", "blackhawk"];
 
 const DEFAULTS: [Feel; 3] = [
     Feel {
-        mode: Mode::On,
+        mode: Mode::Stock,
         follow: 3.0,
         settle: 0.6,
         lean: 34.0,
@@ -131,9 +131,7 @@ pub fn order(args: &[String]) -> Result<String, String> {
     let feel = &mut hangar.feels[craft];
     match args.as_slice() {
         [] => {}
-        ["stock"] if craft == Craft::Apache as usize || craft == Craft::BlackHawk as usize => {
-            feel.mode = Mode::Stock
-        }
+        ["stock"] => feel.mode = Mode::Stock,
         ["on"] => feel.mode = Mode::On,
         ["off"] => feel.mode = Mode::Off,
         ["reset"] => *feel = DEFAULTS[craft],

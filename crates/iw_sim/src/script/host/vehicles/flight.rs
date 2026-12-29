@@ -592,7 +592,7 @@ fn spawn(world: &mut World, client: u32, requested: &str) -> Result<(), String> 
                     .vehicle_accel(GUNSHIP_DEFINITION)
                     .filter(|a| a.is_finite() && *a > 0.0)
                     .unwrap_or(20.0 * MPH),
-                Some("blackhawk") => definition
+                Some("blackhawk" | "littlebird") => definition
                     .as_deref()
                     .and_then(|name| world.vehicle_accel(name))
                     .filter(|a| a.is_finite() && *a > 0.0)
@@ -1356,43 +1356,27 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<physics::Motion, Str
     let feel = feel::of(&frame);
     let seconds = players::now_ms(world) as f32 / 1000.0;
 
-    let stock = stick.is_some()
-        && feel.is_some_and(|feel| matches!(feel.mode, feel::Mode::Stock))
-        && matches!(
-            frame.craft,
-            Some(feel::Craft::Apache | feel::Craft::BlackHawk)
-        );
+    let stock = stick.is_some() && feel.is_some_and(|feel| matches!(feel.mode, feel::Mode::Stock));
     let before = (angles, angular);
-    let (steered, push) = if let Some(input) = stick.filter(|_| stock) {
-        match frame.craft {
-            Some(feel::Craft::Apache) => stock::fly(
-                world,
-                id,
-                input,
-                &mut angles,
-                &mut angular,
-                &stock::APACHE,
-                stock::Steering::Aim,
-            ),
-            Some(feel::Craft::BlackHawk) if frame.view == View::Door => stock::fly(
-                world,
-                id,
-                input,
-                &mut angles,
-                &mut angular,
-                &stock::BLACK_HAWK_DOOR,
-                stock::Steering::Door,
-            ),
-            _ => stock::fly(
-                world,
-                id,
-                input,
-                &mut angles,
-                &mut angular,
-                &stock::BLACK_HAWK,
-                stock::Steering::Aim,
-            ),
-        }
+    let (steered, push) = if let (Some(input), Some(craft)) = (stick.filter(|_| stock), frame.craft)
+    {
+        let (profile, steering) = match craft {
+            feel::Craft::LittleBird => (&stock::LITTLE_BIRD, stock::Steering::Aim),
+            feel::Craft::Apache => (&stock::APACHE, stock::Steering::Aim),
+            feel::Craft::BlackHawk if frame.view == View::Door => {
+                (&stock::BLACK_HAWK_DOOR, stock::Steering::Door)
+            }
+            feel::Craft::BlackHawk => (&stock::BLACK_HAWK, stock::Steering::Aim),
+        };
+        stock::fly(
+            world,
+            id,
+            input,
+            &mut angles,
+            &mut angular,
+            profile,
+            steering,
+        )
     } else {
         if frame.view == View::Door {
             let old = angles[1];

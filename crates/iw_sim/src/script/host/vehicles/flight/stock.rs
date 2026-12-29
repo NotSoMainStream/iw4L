@@ -23,6 +23,17 @@ pub(super) enum Steering {
     Door,
 }
 
+pub(super) const LITTLE_BIRD: Profile = Profile {
+    cruise: [100.0 * MPH, 25.0 * MPH],
+    sprint: [150.0 * MPH, 37.5 * MPH],
+    slow: None,
+    yaw: [180.0, 90.0, 22.5],
+    tilt: [25.0, 50.0],
+    turning: 0.9,
+    separate_climb: true,
+    hover: None,
+};
+
 pub(super) const APACHE: Profile = Profile {
     cruise: [60.0 * MPH, 25.0 * MPH],
     sprint: [100.0 * MPH, 45.0 * MPH],

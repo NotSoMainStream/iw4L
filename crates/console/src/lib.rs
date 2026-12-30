@@ -17,6 +17,7 @@ mod frontend;
 mod game_folders;
 mod gamepad;
 pub mod input;
+mod killstreak_dispatch;
 mod local_account;
 mod local_input;
 mod local_profile;

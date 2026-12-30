@@ -38,6 +38,7 @@ pub struct ConsoleDomain {
     pub(crate) script_playback: crate::cinematic::ScriptPlayback,
     pub(crate) weapon_completion_slot: crate::weapon_dispatch::CompletionSlot,
     pub(crate) weapon_completion_state: crate::weapon_dispatch::WeaponCompletionState,
+    pub(crate) pending_killstreak_calls: crate::killstreak_dispatch::PendingKillstreakCalls,
     pub(crate) sent_player_name: crate::user_settings::SentPlayerName,
     pub(crate) sent_player_profile: crate::barracks_menu::SentPlayerProfile,
     pub(crate) pending_menu_binding: crate::user_settings::PendingMenuBinding,
@@ -108,6 +109,7 @@ impl ConsoleDomain {
             script_playback: Default::default(),
             weapon_completion_slot: Default::default(),
             weapon_completion_state: Default::default(),
+            pending_killstreak_calls: Default::default(),
             sent_player_name: Default::default(),
             sent_player_profile: Default::default(),
             pending_menu_binding: Default::default(),
@@ -165,6 +167,7 @@ impl ConsoleDomain {
     }
 
     pub fn enter_match_scope(&mut self) {
+        self.pending_killstreak_calls.clear();
         self.chat = Some(Default::default());
     }
 
@@ -177,6 +180,7 @@ impl ConsoleDomain {
         crate::weapon_dispatch::clear_weapon_arg_completions(&self.weapon_completion_slot);
         crate::debug_move::clear_showpos_overlay(ui);
         self.chat = None;
+        self.pending_killstreak_calls.clear();
         self.weapon_completion_state = Default::default();
         self.last_weapon_completion_revs = None;
         self.sent_player_name = Default::default();

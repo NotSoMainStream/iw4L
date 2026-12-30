@@ -182,6 +182,7 @@ pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>
         crate::weapon_dispatch::refresh_weapon_arg_completions(d.net, d.session, console);
     }
     crate::weapon_dispatch::route_weapon_commands(&cmds, d.net, d.session, console);
+    crate::killstreak_dispatch::route(&cmds, d.frame, d.net, console);
     crate::debug_move::route_debug_move_commands(&cmds, d.net, console);
     crate::user_settings::native_menu_settings(&cmds, d.frame, d.scene, d.frontend, console);
     crate::user_settings::consume_menu_binding(d.frame, d.ui, console);
@@ -744,6 +745,7 @@ fn setup_console_registry(
             .arg(crate::StaticCompleter::new(["all", "reset"])),
     );
     crate::weapon_dispatch::register_weapon_commands(registry, weapon_completions);
+    crate::killstreak_dispatch::register(registry);
     crate::debug_move::register_debug_move_commands(registry);
     crate::cinematic::register(registry);
 

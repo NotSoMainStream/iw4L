@@ -56,6 +56,15 @@ impl SimWorld {
     pub fn runtime_profile(&self) -> asset_core::RuntimeProfile {
         self.round_script.profile
     }
+    pub fn killstreak_weapon(&self, name: &str) -> Option<u32> {
+        let table = crate::script::host::tables::table(
+            &self.round_script.tables,
+            "mp/killstreakTable.csv",
+        )?;
+        let row = crate::script::host::tables::table_search(table, 1, name)?;
+        let weapon = table.cell(row, 12)?;
+        self.weapon_index_by_script_name(weapon)
+    }
     pub fn campaign_reload_request(&self) -> Option<crate::CampaignReloadRequest> {
         self.campaign_reload.as_ref()?.request
     }
